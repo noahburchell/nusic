@@ -50,8 +50,6 @@ this time, the n was not just my initial but also ncurses
 | s     | switch the sliders between the gain and volume page and the rate and reverb page |
 
 *** sliders
-the play bar shows two pages of two sliders, gain and vol, rate and verb
-a key for a slider shows its page
 
 | gain | -40 dB to 24 dB in steps of 1 dB, above 0 dB it clips                    |
 | vol  | 0% to 100% in steps of 5%, a cubic curve, 50% is about -18 dB            |
@@ -99,7 +97,8 @@ the reverb works on the front left and right channels, the others stay dry
 [[mailto:nusic@nburch.org][nusic@nburch.org]]
 
 ** credit
-assisted by fable 5.2
+assisted by fable 5.2 and opus 5.5.... yeah yeah i know shoot me, its a music player
+oh and sovereign point crisp dry white
 
 ** license
 gplv3 <3
