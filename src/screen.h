@@ -15,6 +15,17 @@ enum {
 	ROW_SPACE,
 };
 
+// the sliders of the play bar, a page shows two of them
+enum control {
+	CTL_NONE,
+	CTL_GAIN,
+	CTL_VOLUME,
+	CTL_SPEED,
+	CTL_REVERB,
+};
+
+#define CTL_PAGES 2
+
 // in the order they sit on the screen
 enum pane {
 	PANE_ARTISTS,
@@ -51,7 +62,7 @@ struct list {
 // the page and the queue share the main_w columns from main_x on, side by side when split,
 // otherwise only tab shows, x and w give every pane its columns either way
 // the hit boxes of the titles and of the bar are set when they are drawn
-// ctl_x is where the gain and the speed start, 0 when they do not show, knob_w is 0 without the sliders
+// ctl_x is where the sliders start, 0 when they do not show, knob_w is 0 without the sliders, ctl_page 1 shows rate and reverb
 struct screen {
 	const struct library* lib;
 	const struct glyphs*  g;
@@ -84,6 +95,9 @@ struct screen {
 	int                   knob_x;
 	int                   knob_w;
 	int                   value_x;
+	int                   ctl_page;
+	int                   ctl_tab_x[CTL_PAGES];
+	int                   ctl_tab_end[CTL_PAGES];
 	uint32_t              bar_ms;
 	enum pane             focus;
 	enum pane             tab;
@@ -98,10 +112,11 @@ extern struct screen ui;
 int clamp(int v, int lo, int hi);
 bool too_small(void);
 bool shown(enum pane p);
-// the column of a slider that stands for v on the scale from min to max
-int knob_at(int v, int min, int max);
-// that of the speed, the scale is the unit that shows, 1.00x is a third along it and 0 st in its middle
-int speed_knob(void);
+// the column of the knob of a slider, the scale of the speed is the unit that shows,
+// 1.00x is a third along it and 0 st in its middle
+int control_knob(enum control c);
+// the page that shows the slider
+int control_page(enum control c);
 // draws everything, draw_bar only the play bar
 void draw(void);
 void draw_bar(void);

@@ -2,10 +2,12 @@
 
 #include "library.h"
 
-// the gain is in dB, the speed in millionths of the speed of the recording
+// the gain is in dB, the speed in millionths of the speed of the recording, the volume and the reverb in percent
 // the pitch of a speed is in tenths of a semitone from the pitch of the recording
 #define GAIN_MIN    (-40)
 #define GAIN_MAX    24
+#define VOLUME_MAX  100
+#define REVERB_MAX  100
 #define SPEED_MIN   500000
 #define SPEED_MAX   2000000
 #define SPEED_UNITY 1000000
@@ -42,6 +44,8 @@ struct play_status {
 	enum play_repeat         repeat;
 	int                      gain;
 	int                      speed;
+	int                      volume;
+	int                      reverb;
 };
 
 // notify is an eventfd, written whenever the status changes other than by time passing
@@ -74,6 +78,12 @@ void player_set_repeat(enum play_repeat repeat);
 // the audio is scaled by the gain and clipped at full scale, 0 dB leaves it as it is
 void player_gain_by(int db);
 void player_gain_to(int db);
+// the volume scales the audio on a cubic curve after the gain and the reverb, it never clips
+// the reverb is the share of reverb in the front pair, a step of either ends on a multiple of 5%
+void player_volume_step(int dir);
+void player_volume_to(int volume);
+void player_reverb_step(int dir);
+void player_reverb_to(int reverb);
 // the speed moves the pitch with it, what plays goes on from where it is after a short break
 // position and duration stay in the time of the recording
 void player_speed_to(int speed);

@@ -15,7 +15,9 @@ m4_ifndef([PKG_CHECK_MODULES],
 	  [m4_fatal([pkg.m4 is missing, install pkgconf])])
 
 : ${CFLAGS=""}
+: ${CXXFLAGS=""}
 AC_PROG_CC
+AC_PROG_CXX
 AC_USE_SYSTEM_EXTENSIONS
 AC_PROG_INSTALL
 AC_PROG_MKDIR_P
@@ -53,6 +55,13 @@ NUSIC_HARDEN_LDFLAGS=
 NUSIC_CFLAGS="$nusic_std"
 NUSIC_CPPFLAGS=
 NUSIC_LDFLAGS=
+
+# the headers of freeverb3 declare dynamic exception specifications, which c++17 removed
+nusic_cxx_std=
+NUSIC_TRY_CXXFLAG([-std=gnu++14], [nusic_cxx_std])
+AS_IF([test -z "$nusic_cxx_std"],
+      [AC_MSG_ERROR([$CXX does not support -std=gnu++14, which the freeverb3 headers need])])
+NUSIC_CXXFLAGS="$nusic_cxx_std"
 
 NUSIC_TRY_CFLAGS([
 	-Wall
@@ -132,10 +141,41 @@ AS_IF([test "x$CC_NAME" = xclang], [
   ], [NUSIC_CFLAGS])
 ])
 
+NUSIC_TRY_CXXFLAGS([
+	-Wall
+	-Wextra
+	-Wpedantic
+	-Wno-unused-parameter
+	-Wshadow
+	-Wundef
+	-Wcast-qual
+	-Wcast-align
+	-Wwrite-strings
+	-Wpointer-arith
+	-Wmissing-declarations
+	-Wredundant-decls
+	-Wswitch-enum
+	-Wformat=2
+	-Wvla
+	-Wdouble-promotion
+	-Wfloat-equal
+	-Winit-self
+	-Wmissing-include-dirs
+	-Wimplicit-fallthrough
+	-Wnull-dereference
+	-Wdate-time
+	-Wold-style-cast
+	-Wnon-virtual-dtor
+	-Wzero-as-null-pointer-constant
+], [NUSIC_CXXFLAGS])
+
 AC_ARG_ENABLE([werror],
   [AS_HELP_STRING([--enable-werror], [turn warnings into errors])],
   [], [enable_werror=no])
-AS_IF([test "x$enable_werror" = xyes], [NUSIC_TRY_CFLAG([-Werror], [NUSIC_CFLAGS])])
+AS_IF([test "x$enable_werror" = xyes], [
+  NUSIC_TRY_CFLAG([-Werror], [NUSIC_CFLAGS])
+  NUSIC_TRY_CXXFLAG([-Werror], [NUSIC_CXXFLAGS])
+])
 
 AC_ARG_ENABLE([debug],
   [AS_HELP_STRING([--enable-debug], [build unoptimised with ASan and UBSan])],
@@ -145,6 +185,7 @@ nusic_have_lto=no
 AS_IF([test "x$enable_debug" = xyes], [
   NUSIC_TRY_CFLAGS([-O0 -g3], [NUSIC_OPT_CFLAGS])
   NUSIC_TRY_CFLAGS([-fno-omit-frame-pointer -fno-common], [NUSIC_CFLAGS])
+  NUSIC_TRY_CXXFLAGS([-fno-omit-frame-pointer], [NUSIC_CXXFLAGS])
   nusic_san=
   NUSIC_TRY_CFLAGS([
 	-fsanitize=address
@@ -157,6 +198,7 @@ AS_IF([test "x$enable_debug" = xyes], [
 		     [nusic_san])
   ])
   NUSIC_CFLAGS="$NUSIC_CFLAGS$nusic_san"
+  NUSIC_CXXFLAGS="$NUSIC_CXXFLAGS$nusic_san"
   NUSIC_LDFLAGS="$NUSIC_LDFLAGS$nusic_san"
 ], [
   # nusic never reads the floating point exception flags, and gcc vectorises the gain loops only without them
@@ -215,17 +257,35 @@ NUSIC_REQUIRE([PIPEWIRE], [libpipewire-0.3])
 NUSIC_REQUIRE([FFMPEG], [libavformat >= 59.27 libavcodec >= 59.37 libswresample >= 4.7 libavutil >= 57.28])
 NUSIC_REQUIRE([SQLITE], [sqlite3 >= 3.37.0])
 NUSIC_REQUIRE([DBUS], [dbus-1 >= 1.6])
+NUSIC_REQUIRE([FREEVERB], [freeverb3-3 >= 3.2.1])
+
+# the library is built in float, its classes then carry the suffix _f
+FREEVERB_CFLAGS="$FREEVERB_CFLAGS -DLIBFV3_FLOAT"
+AC_CACHE_CHECK([whether the freeverb3 headers compile], [nusic_cv_freeverb_headers], [
+  AC_LANG_PUSH([C++])
+  nusic_save_CXXFLAGS=$CXXFLAGS
+  CXXFLAGS="$NUSIC_CXXFLAGS $FREEVERB_CFLAGS"
+  AC_COMPILE_IFELSE([AC_LANG_PROGRAM([[#include <freeverb/revmodel.hpp>]], [[fv3::revmodel_f r;]])],
+    [nusic_cv_freeverb_headers=yes], [nusic_cv_freeverb_headers=no])
+  CXXFLAGS=$nusic_save_CXXFLAGS
+  AC_LANG_POP([C++])
+])
+AS_IF([test "x$nusic_cv_freeverb_headers" != xyes],
+      [AC_MSG_ERROR([the freeverb3 headers do not compile with $CXX $NUSIC_CXXFLAGS $FREEVERB_CFLAGS])])
 
 nusic_ncurses_version=`$PKG_CONFIG --modversion ncursesw`
 nusic_pipewire_version=`$PKG_CONFIG --modversion libpipewire-0.3`
 nusic_avformat_version=`$PKG_CONFIG --modversion libavformat`
 nusic_avcodec_version=`$PKG_CONFIG --modversion libavcodec`
+nusic_freeverb_version=`$PKG_CONFIG --modversion freeverb3-3`
+AC_DEFINE_UNQUOTED([FREEVERB_VERSION], ["$nusic_freeverb_version"], [the version of freeverb3 nusic is built against])
 
 AC_SUBST([NUSIC_OPT_CFLAGS])
 AC_SUBST([NUSIC_OPT_LDFLAGS])
 AC_SUBST([NUSIC_HARDEN_CFLAGS])
 AC_SUBST([NUSIC_HARDEN_LDFLAGS])
 AC_SUBST([NUSIC_CFLAGS])
+AC_SUBST([NUSIC_CXXFLAGS])
 AC_SUBST([NUSIC_CPPFLAGS])
 AC_SUBST([NUSIC_LDFLAGS])
 
@@ -235,16 +295,18 @@ AC_OUTPUT
 AC_MSG_NOTICE([
   nusic $VERSION
 
-    compiler ........ $CC ($CC_NAME)
+    compiler ........ $CC ($CC_NAME), $CXX
     bindir .......... $(eval echo $(eval echo $bindir))
 
     ncurses ......... $nusic_ncurses_version
     pipewire ........ $nusic_pipewire_version
     ffmpeg .......... libavformat $nusic_avformat_version, libavcodec $nusic_avcodec_version
+    freeverb3 ....... $nusic_freeverb_version
 
     lto ............. $nusic_have_lto
     sanitisers ...... $enable_debug
 
     CFLAGS ..........$NUSIC_CPPFLAGS$NUSIC_OPT_CFLAGS$NUSIC_HARDEN_CFLAGS $CFLAGS$NUSIC_CFLAGS
+    CXXFLAGS ........$NUSIC_CPPFLAGS$NUSIC_OPT_CFLAGS$NUSIC_HARDEN_CFLAGS $CXXFLAGS $NUSIC_CXXFLAGS
     LDFLAGS .........$NUSIC_OPT_LDFLAGS$NUSIC_HARDEN_LDFLAGS $LDFLAGS$NUSIC_LDFLAGS
 ])

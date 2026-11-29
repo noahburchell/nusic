@@ -1,11 +1,13 @@
 #include "conf.h"
 
 #include "path.h"
+#include "player.h"
 #include "report.h"
 
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <math.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -15,7 +17,12 @@
 // the config that the first run writes, the default of every key is read from it
 static const char defaults[] = "soft-clip=false\n"
                                "soft-clip-knee=0.8\n"
+                               "gain-default=0\n"
+                               "volume-default=100\n"
+                               "rate-default=0st\n"
                                "rate-default-unit=st\n"
+                               "reverb-default=0\n"
+                               "reverb-model=freeverb\n"
                                "always-tabbed=false\n"
                                "sort-ignore-articles=false\n";
 
@@ -98,6 +105,98 @@ static bool share(const char* v, double* out) {
 	return true;
 }
 
+// an optional sign, digits and at most places digits after a point, in units of 10^-places
+// the first len bytes of v, more than 6 digits before the point do not fit
+static bool fixed(const char* v, size_t len, int places, int* out) {
+	const char* end = v + len;
+	int n = 0;
+	int ints = 0;
+	int frac = -1;
+	bool neg = v < end && *v == '-';
+
+	if(v < end && (*v == '-' || *v == '+')) {
+		v++;
+	}
+
+	for(; v < end; v++) {
+		if(*v == '.' && frac < 0) {
+			frac = 0;
+			continue;
+		}
+
+		if(*v < '0' || *v > '9' || (frac < 0 && ++ints > 6) || (frac >= 0 && ++frac > places)) {
+			return false;
+		}
+
+		n = n * 10 + (*v - '0');
+	}
+
+	if(!ints && frac <= 0) {
+		return false;
+	}
+
+	for(frac = frac < 0 ? 0 : frac; frac < places; frac++) {
+		n *= 10;
+	}
+
+	*out = neg ? -n : n;
+
+	return true;
+}
+
+static bool whole(const char* v, int lo, int hi, int* out) {
+	int n;
+
+	if(!fixed(v, strlen(v), 0, &n) || n < lo || n > hi) {
+		return false;
+	}
+
+	*out = n;
+
+	return true;
+}
+
+// 0.50x to 2.00x in hundredths, or -12st to 12st in tenths of a semitone
+static bool rate(const char* v, int* speed) {
+	size_t len = strlen(v);
+	int n;
+
+	if(len > 2 && !strcmp(v + len - 2, "st")) {
+		if(!fixed(v, len - 2, 1, &n) || n < PITCH_MIN || n > PITCH_MAX) {
+			return false;
+		}
+
+		*speed = (int)lround(exp2((double)n / 120.0) * SPEED_UNITY);
+		return true;
+	}
+
+	if(len < 2 || v[len - 1] != 'x' || *v < '0' || *v > '9' || !fixed(v, len - 1, 2, &n)) {
+		return false;
+	}
+
+	if(n < SPEED_MIN / 10000 || n > SPEED_MAX / 10000) {
+		return false;
+	}
+
+	*speed = n * 10000;
+
+	return true;
+}
+
+static bool model(const char* v, enum reverb_model* out) {
+	if(!strcmp(v, "freeverb")) {
+		*out = REVERB_FREEVERB;
+	} else if(!strcmp(v, "plate")) {
+		*out = REVERB_PLATE;
+	} else if(!strcmp(v, "hall")) {
+		*out = REVERB_HALL;
+	} else {
+		return false;
+	}
+
+	return true;
+}
+
 static bool set(const char* path, unsigned line, const char* key, const char* v) {
 	const char* expected;
 	bool ok;
@@ -108,9 +207,24 @@ static bool set(const char* path, unsigned line, const char* key, const char* v)
 	} else if(!strcmp(key, "soft-clip-knee")) {
 		ok = share(v, &conf.knee);
 		expected = "0 to 1";
+	} else if(!strcmp(key, "gain-default")) {
+		ok = whole(v, GAIN_MIN, GAIN_MAX, &conf.gain);
+		expected = "-40 to 24";
+	} else if(!strcmp(key, "volume-default")) {
+		ok = whole(v, 0, VOLUME_MAX, &conf.volume);
+		expected = "0 to 100";
+	} else if(!strcmp(key, "rate-default")) {
+		ok = rate(v, &conf.speed);
+		expected = "0.50x to 2.00x or -12st to 12st";
 	} else if(!strcmp(key, "rate-default-unit")) {
 		ok = unit(v, &conf.semitones);
 		expected = "x or st";
+	} else if(!strcmp(key, "reverb-default")) {
+		ok = whole(v, 0, REVERB_MAX, &conf.reverb);
+		expected = "0 to 100";
+	} else if(!strcmp(key, "reverb-model")) {
+		ok = model(v, &conf.reverb_model);
+		expected = "freeverb, plate or hall";
 	} else if(!strcmp(key, "always-tabbed")) {
 		ok = flag(v, &conf.always_tabbed);
 		expected = "true or false";

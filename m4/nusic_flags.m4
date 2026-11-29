@@ -15,6 +15,25 @@ AC_DEFUN([NUSIC_TRY_CFLAGS], [
   m4_foreach_w([nusic_flag], [$1], [NUSIC_TRY_CFLAG(nusic_flag, [$2])])
 ])
 
+AC_DEFUN([NUSIC_TRY_CXXFLAG], [
+  AS_VAR_PUSHDEF([nusic_cv], [nusic_cv_cxxflag_$1])
+  AC_LANG_PUSH([C++])
+  AC_CACHE_CHECK([whether $CXX accepts $1], [nusic_cv], [
+    nusic_save_CXXFLAGS=$CXXFLAGS
+    CXXFLAGS="-Werror $1"
+    AC_COMPILE_IFELSE([AC_LANG_PROGRAM([[]], [[]])],
+      [AS_VAR_SET([nusic_cv], [yes])], [AS_VAR_SET([nusic_cv], [no])])
+    CXXFLAGS=$nusic_save_CXXFLAGS
+  ])
+  AC_LANG_POP([C++])
+  AS_VAR_IF([nusic_cv], [yes], [$2="${$2} $1"])
+  AS_VAR_POPDEF([nusic_cv])
+])
+
+AC_DEFUN([NUSIC_TRY_CXXFLAGS], [
+  m4_foreach_w([nusic_flag], [$1], [NUSIC_TRY_CXXFLAG(nusic_flag, [$2])])
+])
+
 AC_DEFUN([NUSIC_TRY_LDFLAG], [
   AS_VAR_PUSHDEF([nusic_cv], [nusic_cv_ldflag_$1])
   AC_CACHE_CHECK([whether the linker accepts $1], [nusic_cv], [

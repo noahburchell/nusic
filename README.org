@@ -28,47 +28,72 @@ this time, the n was not just my initial but also ncurses
 | M-k                 | clear the queue and stop  |
 
 *** playback
-| space | pause or resume, start the queue at its selected entry when nothing plays |
-| <     | previous track, restart the track when it is more than 3 s in             |
-| >     | next track                                                                |
-| ,     | seek back 5 s                                                             |
-| .     | seek forward 5 s                                                          |
-| r     | repeat the queue, then the track, then nothing                            |
-| -     | lower the gain by 1 dB                                                    |
-| =, +  | raise the gain by 1 dB, above 0 dB the loudest parts clip                 |
-| 0     | set the gain to 0 dB                                                      |
-| [     | lower the rate by one step, speed and pitch fall together                 |
-| ]     | raise the rate by one step, speed and pitch rise together                 |
-| \     | switch the rate between steps of 0.05x and steps of 1 semitone            |
-| 1     | set the rate to 1.00x                                                     |
+| space | pause or resume, start the queue at its selected entry when nothing plays        |
+| <     | previous track, restart the track when it is more than 3 s in                    |
+| >     | next track                                                                       |
+| ,     | seek back 5 s                                                                    |
+| .     | seek forward 5 s                                                                 |
+| r     | repeat the queue, then the track, then nothing                                   |
+| -     | lower the gain by 1 dB                                                           |
+| =     | raise the gain by 1 dB, above 0 dB the loudest parts clip                        |
+| 0     | set the gain to 0 dB                                                             |
+| _     | lower the volume by 5%                                                           |
+| +     | raise the volume by 5%                                                           |
+| )     | set the volume to 100%                                                           |
+| [     | lower the rate by one step, speed and pitch fall together                        |
+| ]     | raise the rate by one step, speed and pitch rise together                        |
+| \     | switch the rate between steps of 0.05x and steps of 1 semitone                   |
+| 1     | set the rate to 1.00x                                                            |
+| {     | lower the reverb by 5%                                                           |
+| }     | raise the reverb by 5%                                                           |
+| !     | set the reverb to 0%                                                             |
+| s     | switch the sliders between the gain and volume page and the rate and reverb page |
+
+*** sliders
+the play bar shows two pages of two sliders, gain and vol, rate and verb
+a key for a slider shows its page
+
+| gain | -40 dB to 24 dB in steps of 1 dB, above 0 dB it clips                    |
+| vol  | 0% to 100% in steps of 5%, a cubic curve, 50% is about -18 dB            |
+| rate | 0.50x to 2.00x, which is -12 st to 12 st, speed and pitch together       |
+| verb | 0% to 100% in steps of 5%, the share of reverb, 100% leaves no dry sound |
+
+the audio goes through the gain, then the reverb, then the volume, the volume never clips
+the reverb works on the front left and right channels, the others stay dry
 
 *** other
 | C-l    | redraw the screen |
 | q, C-c | quit              |
 
 ** mouse
-| click on a row             | select the row                                                    |
-| click on a pane title      | go to the pane                                                    |
-| double click               | the same as enter on an album, a track or a queue entry           |
-| right click                | the same as a                                                     |
-| wheel                      | scroll the list under the pointer                                 |
-| click on the play bar      | previous track, pause or resume, next track, repeat               |
-| click on the progress bar  | seek to that place                                                |
-| click beside a slider knob | move the gain by 1 dB or the rate by one step towards the pointer |
-| wheel on a slider          | change the gain by 1 dB or the rate by one step                   |
-| right click on a slider    | set the gain to 0 dB or the rate to 1.00x                         |
-| click on the rate value    | the same as \                                                     |
+| click on a row               | select the row                                                |
+| click on a pane title        | go to the pane                                                |
+| double click                 | the same as enter on an album, a track or a queue entry       |
+| right click                  | the same as a                                                 |
+| wheel                        | scroll the list under the pointer                             |
+| click on the play bar        | previous track, pause or resume, next track, repeat           |
+| click on the progress bar    | seek to that place                                            |
+| click on a slider page title | show that page, the titles sit in the line above the play bar |
+| click beside a slider knob   | move the slider one step towards the pointer                  |
+| wheel on a slider            | move the slider one step                                      |
+| right click on a slider      | set it to 0 dB, 100%, 1.00x or 0%                             |
+| click on the rate value      | the same as \                                                 |
 
 ** config
 =$XDG_CONFIG_HOME/nusic/config=, XDG_CONFIG_HOME defaults to =~/.config=
 
 =KEY=VALUE=, # is a comment
 
-| soft-clip            | false | true or false, above 0 dB bend the loudest parts into full scale, not a hard clip    |
-| soft-clip-knee       | 0.8   | 0 to 1, the share of full scale where the soft clip starts to bend, 1 is a hard clip |
-| rate-default-unit    | st    | x or st, the steps of the rate at startup, 0.05x or 1 semitone                       |
-| always-tabbed        | false | true or false, show the albums and the queue one at a time at every width            |
-| sort-ignore-articles | false | true or false, sort the album artists and the albums past a leading a, an or the     |
+| soft-clip            | false    | true or false, above 0 dB bend the loudest parts into full scale, not a hard clip    |
+| soft-clip-knee       | 0.8      | 0 to 1, the share of full scale where the soft clip starts to bend, 1 is a hard clip |
+| gain-default         | 0        | -40 to 24, the gain at startup in dB                                                 |
+| volume-default       | 100      | 0 to 100, the volume at startup in percent                                           |
+| rate-default         | 0st      | 0.50x to 2.00x or -12st to 12st, the rate at startup                                 |
+| rate-default-unit    | st       | x or st, the steps of the rate at startup, 0.05x or 1 semitone                       |
+| reverb-default       | 0        | 0 to 100, the reverb at startup in percent                                           |
+| reverb-model         | freeverb | freeverb, plate or hall, the reverb that the reverb slider mixes in                  |
+| always-tabbed        | false    | true or false, show the albums and the queue one at a time at every width            |
+| sort-ignore-articles | false    | true or false, sort the album artists and the albums past a leading a, an or the     |
 
 ** contact
 [[mailto:nusic@nburch.org][nusic@nburch.org]]

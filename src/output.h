@@ -26,6 +26,10 @@ bool out_drained(void);
 void out_pause(bool paused);
 // every sample is multiplied by gain and clipped at full scale, 1 leaves the audio as it is
 void out_gain(float gain);
+// the last factor before the stream, from 0 to 1, it cannot clip
+void out_volume(float volume);
+// the share of reverb in the front pair, from 0 to 1, where 1 is the reverb alone
+void out_reverb(float mix);
 // while set, out_wait returns 0 without blocking
 void out_interrupt(bool on);
 // frames played or skipped since out_open

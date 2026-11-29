@@ -4,6 +4,7 @@
 
 #include <dbus/dbus.h>
 #include <limits.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -78,7 +79,7 @@ static const char introspection[] =
         "<property name=\"Rate\" type=\"d\" access=\"read\"/>"
         "<property name=\"Shuffle\" type=\"b\" access=\"read\"/>"
         "<property name=\"Metadata\" type=\"a{sv}\" access=\"read\"/>"
-        "<property name=\"Volume\" type=\"d\" access=\"read\"/>"
+        "<property name=\"Volume\" type=\"d\" access=\"readwrite\"/>"
         "<property name=\"Position\" type=\"x\" access=\"read\"/>"
         "<property name=\"MinimumRate\" type=\"d\" access=\"read\"/>"
         "<property name=\"MaximumRate\" type=\"d\" access=\"read\"/>"
@@ -250,7 +251,7 @@ static const char* loop(enum play_repeat r) {
 }
 
 // appends the property as a variant, false when the interface has none of that name
-// nusic has no volume and no shuffle, a caller reads that from the values
+// nusic has no shuffle, a caller reads that from the values
 static bool property(DBusMessageIter* it, const char* iface, const char* name) {
 	struct play_status s;
 	dbus_bool_t yes = TRUE;
@@ -298,6 +299,7 @@ static bool property(DBusMessageIter* it, const char* iface, const char* name) {
 		value = (double)SPEED_MAX / SPEED_UNITY;
 		variant(it, DBUS_TYPE_DOUBLE, "d", &value);
 	} else if(!strcmp(name, "Volume")) {
+		value = (double)m.s.volume / VOLUME_MAX;
 		variant(it, DBUS_TYPE_DOUBLE, "d", &value);
 	} else if(!strcmp(name, "Shuffle")) {
 		variant(it, DBUS_TYPE_BOOLEAN, "b", &no);
@@ -407,11 +409,51 @@ static DBusMessage* get_all(DBusMessage* call) {
 	return reply;
 }
 
-// the loop status is the one property that can be set
+// the volume goes to the nearest percent, a value past 0 or 1 to that end
+static DBusMessage* set_volume(DBusMessage* call, DBusMessageIter* v) {
+	double value;
+
+	if(dbus_message_iter_get_arg_type(v) != DBUS_TYPE_DOUBLE) {
+		return dbus_message_new_error(call, DBUS_ERROR_INVALID_ARGS, "expected a number from 0 to 1");
+	}
+
+	dbus_message_iter_get_basic(v, &value);
+	if(isnan(value)) {
+		return dbus_message_new_error(call, DBUS_ERROR_INVALID_ARGS, "expected a number from 0 to 1");
+	}
+
+	value = value < 0.0 ? 0.0 : value;
+	value = value > 1.0 ? 1.0 : value;
+	player_volume_to((int)lround(value * VOLUME_MAX));
+
+	return dbus_message_new_method_return(call);
+}
+
+static DBusMessage* set_loop(DBusMessage* call, DBusMessageIter* v) {
+	const char* value;
+
+	if(dbus_message_iter_get_arg_type(v) != DBUS_TYPE_STRING) {
+		return dbus_message_new_error(call, DBUS_ERROR_INVALID_ARGS, "expected None, Track or Playlist");
+	}
+
+	dbus_message_iter_get_basic(v, &value);
+	if(!strcmp(value, "None")) {
+		player_set_repeat(REPEAT_OFF);
+	} else if(!strcmp(value, "Track")) {
+		player_set_repeat(REPEAT_TRACK);
+	} else if(!strcmp(value, "Playlist")) {
+		player_set_repeat(REPEAT_QUEUE);
+	} else {
+		return dbus_message_new_error(call, DBUS_ERROR_INVALID_ARGS, "expected None, Track or Playlist");
+	}
+
+	return dbus_message_new_method_return(call);
+}
+
+// the loop status and the volume are the properties that can be set
 static DBusMessage* set(DBusMessage* call) {
 	const char* iface;
 	const char* name;
-	const char* value;
 	DBusMessageIter it;
 	DBusMessageIter v;
 
@@ -425,7 +467,7 @@ static DBusMessage* set(DBusMessage* call) {
 	}
 
 	dbus_message_iter_get_basic(&it, &name);
-	if(strcmp(iface, PLAYER) || strcmp(name, "LoopStatus")) {
+	if(strcmp(iface, PLAYER) || (strcmp(name, "LoopStatus") && strcmp(name, "Volume"))) {
 		return dbus_message_new_error(call, DBUS_ERROR_PROPERTY_READ_ONLY, "the property cannot be set");
 	}
 
@@ -434,22 +476,8 @@ static DBusMessage* set(DBusMessage* call) {
 	}
 
 	dbus_message_iter_recurse(&it, &v);
-	if(dbus_message_iter_get_arg_type(&v) != DBUS_TYPE_STRING) {
-		return dbus_message_new_error(call, DBUS_ERROR_INVALID_ARGS, "expected None, Track or Playlist");
-	}
 
-	dbus_message_iter_get_basic(&v, &value);
-	if(!strcmp(value, "None")) {
-		player_set_repeat(REPEAT_OFF);
-	} else if(!strcmp(value, "Track")) {
-		player_set_repeat(REPEAT_TRACK);
-	} else if(!strcmp(value, "Playlist")) {
-		player_set_repeat(REPEAT_QUEUE);
-	} else {
-		return dbus_message_new_error(call, DBUS_ERROR_INVALID_ARGS, "expected None, Track or Playlist");
-	}
-
-	return dbus_message_new_method_return(call);
+	return strcmp(name, "Volume") ? set_loop(call, &v) : set_volume(call, &v);
 }
 
 // with nothing playing, play starts the queue at its top
@@ -651,7 +679,7 @@ bool mpris_dispatch(void) {
 
 // a position that is not where the time since the last status puts it at the speed of that status is a seek
 void mpris_update(const struct play_status* s) {
-	const char* names[4];
+	const char* names[5];
 	uint32_t entry = s->track ? s->queue[s->index].id : 0;
 	int64_t now = now_ms();
 	int64_t expected = m.s.position + (m.s.state == PLAY_PLAYING ? (now - m.at) * m.s.speed / SPEED_UNITY : 0);
@@ -673,6 +701,10 @@ void mpris_update(const struct play_status* s) {
 
 	if(s->speed != m.s.speed) {
 		names[n++] = "Rate";
+	}
+
+	if(s->volume != m.s.volume) {
+		names[n++] = "Volume";
 	}
 
 	m.s = *s;

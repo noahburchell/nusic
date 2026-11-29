@@ -3,6 +3,7 @@
 #include "gain.h"
 #include "library.h"
 #include "player.h"
+#include "reverb.h"
 #include "ui.h"
 
 #include <curses.h>
@@ -47,9 +48,13 @@ static void usage(void) {
 	       "  ,  .            seek back 5 s, seek forward 5 s\n"
 	       "  r               repeat the queue, then the track, then nothing\n"
 	       "  -, =            lower, raise the gain by 1 dB, above 0 dB the loudest parts clip\n"
+	       "  _, +            lower, raise the volume by 5%%\n"
 	       "  [, ]            lower, raise the rate by one step, speed and pitch move together\n"
+	       "  {, }            lower, raise the reverb by 5%%\n"
 	       "  \\               switch the rate between steps of 0.05x and steps of 1 semitone\n"
-	       "  0, 1            set the gain to 0 dB, the rate to 1.00x\n"
+	       "  0, )            set the gain to 0 dB, the volume to 100%%\n"
+	       "  1, !            set the rate to 1.00x, the reverb to 0%%\n"
+	       "  s               switch the sliders between the gain and volume page and the rate and reverb page\n"
 	       "  C-l             redraw the screen\n"
 	       "  q, C-c          quit\n"
 	       "\n"
@@ -57,19 +62,23 @@ static void usage(void) {
 	       "  M-p, M-n        move the queue entry up, down, as do the up and down arrows with control or meta\n"
 	       "  del, C-k        remove the queue entry\n"
 	       "  M-k             clear the queue and stop\n"
-	       "\n"
-	       "mouse:\n"
+	       "\n");
+	printf("mouse:\n"
 	       "  click           select a row, go to the pane of a title, press a button of the play bar\n"
 	       "  double click    the same as enter on a track, an album or a queue entry\n"
 	       "  right click     add the track, the album or the artist to the end of the queue\n"
 	       "  wheel           scroll the list under the pointer\n"
 	       "  progress bar    click to seek\n"
-	       "  sliders         click beside the knob or use the wheel to move the gain by 1 dB\n"
-	       "                  or the rate by one step, right click to set it to 0 dB or 1.00x\n"
+	       "  sliders         click beside the knob or use the wheel to move the slider by one step,\n"
+	       "                  right click to set it to 0 dB, 100%%, 1.00x or 0%%\n"
+	       "  slider titles   click 'gain vol' or 'rate verb' in the line above the play bar to show that page\n"
 	       "  rate value      click to switch between steps of 0.05x and steps of 1 semitone\n"
 	       "\n"
 	       "the gain goes from -40 dB to 24 dB, the rate from 0.50x to 2.00x, which is -12 st to 12 st\n"
 	       "a step of the rate ends on a multiple of 0.05x or on a whole semitone\n"
+	       "the volume and the reverb go from 0%% to 100%% in steps of 5%%, a volume of 50%% is about -18 dB\n"
+	       "the audio goes through the gain, then the reverb, then the volume, the volume never clips\n"
+	       "the reverb is the share of reverb in the front left and right channels, 100%% leaves no dry sound\n"
 	       "\n"
 	       "the panes are the album artists, the albums of the selected artist and the queue\n"
 	       "a terminal under 120 columns shows the albums and the queue one at a time\n"
@@ -77,7 +86,12 @@ static void usage(void) {
 	       "config keys:\n"
 	       "  soft-clip             true or false, above 0 dB bend the loudest parts into full scale, not a hard clip\n"
 	       "  soft-clip-knee        0 to 1, the share of full scale where the soft clip starts to bend, 1 is a hard clip\n"
+	       "  gain-default          -40 to 24, the gain at startup in dB\n"
+	       "  volume-default        0 to 100, the volume at startup in percent\n"
+	       "  rate-default          0.50x to 2.00x or -12st to 12st, the rate at startup\n"
 	       "  rate-default-unit     x or st, the steps of the rate at startup, 0.05x or 1 semitone\n"
+	       "  reverb-default        0 to 100, the reverb at startup in percent\n"
+	       "  reverb-model          freeverb, plate or hall, the reverb that the reverb slider mixes in\n"
 	       "  always-tabbed         true or false, show the albums and the queue one at a time at every width\n"
 	       "  sort-ignore-articles  true or false, sort the album artists and the albums past a leading a, an or the\n"
 	       "\n"
@@ -111,6 +125,7 @@ static void version(void) {
 	av_line("libavcodec", avcodec_version());
 	av_line("libswresample", swresample_version());
 	av_line("libavutil", avutil_version());
+	printf("freeverb3 %s\n", FREEVERB_VERSION);
 }
 
 // the line goes once every file is read
@@ -223,13 +238,25 @@ int main(int argc, char** argv) {
 	// bash exports both, they go before the first thread starts
 	unsetenv("LINES");
 	unsetenv("COLUMNS");
-	if(!player_init(notify)) {
+	if(!reverb_init(conf.reverb_model)) {
+		fprintf(stderr, "nusic: reverb: %s\n", strerror(ENOMEM));
 		lib_free(&lib);
 		return 1;
 	}
 
+	if(!player_init(notify)) {
+		reverb_fini();
+		lib_free(&lib);
+		return 1;
+	}
+
+	player_gain_to(conf.gain);
+	player_volume_to(conf.volume);
+	player_speed_to(conf.speed);
+	player_reverb_to(conf.reverb);
 	ui_run(&lib, notify);
 	player_fini();
+	reverb_fini();
 	lib_free(&lib);
 	close(notify);
 

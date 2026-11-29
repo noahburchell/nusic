@@ -2,9 +2,11 @@
 
 #include "gain.h"
 #include "report.h"
+#include "reverb.h"
 #include "ring.h"
 
 #include <errno.h>
+#include <math.h>
 #include <pipewire/pipewire.h>
 #include <spa/param/audio/format-utils.h>
 #include <spa/utils/result.h>
@@ -17,9 +19,16 @@
 #define RING_MAX     (16u << 20)
 #define RESERVE_DIV  8
 #define URGENT_DIV   4
-// the gain is kept in units of 1/65536, a change of it is spread over blocks of RAMP frames
-#define GAIN_ONE 65536
-#define RAMP     32
+// the gain is kept in units of 1/65536, the volume and the mix in units of 1/2^24
+// a change of any of them is spread over blocks of RAMP frames
+#define GAIN_ONE  65536
+#define LEVEL_ONE (1u << 24)
+#define RAMP      32
+// the reverb works through blocks of CHUNK frames, a multiple of RAMP
+// at the end of the queue it rings on until a whole buffer of it stays under TAIL_FLOOR, at most TAIL_SECONDS
+#define CHUNK        1024
+#define TAIL_FLOOR   (1.0f / 65536.0f)
+#define TAIL_SECONDS 5
 
 typedef void wake_fn(void);
 
@@ -35,10 +44,13 @@ static struct {
 	struct spa_hook           stream_hook;
 	struct spa_audio_info_raw format;
 	struct ring               ring;
-	gain_fn*                  scale;
+	struct gain_ops           ops;
 	uint32_t                  stride;
 	uint32_t                  reserve;
 	uint32_t                  urgent;
+	uint32_t                  left;
+	uint32_t                  right;
+	uint32_t                  tail;
 	atomic_ullong             played;
 	atomic_bool               draining;
 	atomic_bool               drained;
@@ -46,9 +58,33 @@ static struct {
 	atomic_bool               interrupt;
 	atomic_bool               drain_sent;
 	atomic_uint               gain;
+	atomic_uint               volume;
+	atomic_uint               mix;
 	uint32_t                  gain_now;
+	uint32_t                  volume_now;
+	uint32_t                  mix_now;
+	bool                      reverb_ok;
+	bool                      reverb_warned;
 	bool                      ring_ready;
-} out = { .gain = GAIN_ONE };
+} out = { .gain = GAIN_ONE, .volume = LEVEL_ONE };
+
+// the reverb path: the frames as floats, the front pair that goes into the reverb and the reverb of it
+static float wide[CHUNK * SPA_AUDIO_MAX_CHANNELS];
+static float front_l[CHUNK];
+static float front_r[CHUNK];
+static float wet_l[CHUNK];
+static float wet_r[CHUNK];
+
+// the gain, the volume and the mix of the block of RAMP frames that went out last, and their step per block
+struct levels {
+	float g;
+	float v;
+	float m;
+	float g_step;
+	float v_step;
+	float m_step;
+	bool  ramp;
+};
 
 // runs on the loop thread, only the first failure is reported
 static void fail(const char* what, const char* detail) {
@@ -86,35 +122,190 @@ static void on_state(void* data, enum pw_stream_state old, enum pw_stream_state 
 	}
 }
 
-// runs on the realtime thread, gain_now is the gain the last frame went out with
-// a new gain is reached in steps over the buffer, a single step would click
-static void amplify(uint8_t* dst, const uint8_t* src, uint32_t frames) {
-	uint32_t target = atomic_load_explicit(&out.gain, memory_order_relaxed);
-	uint32_t ch = out.format.channels;
-	float g = (float)out.gain_now / GAIN_ONE;
-	float step;
-	uint32_t n;
+static uint32_t min_u32(uint32_t a, uint32_t b) {
+	return a < b ? a : b;
+}
 
-	if(target == out.gain_now || !frames) {
-		out.gain_now = target;
-		if(target == GAIN_ONE) {
-			memcpy(dst, src, (size_t)frames * out.stride);
-		} else {
-			out.scale(dst, src, frames * ch, (float)target / GAIN_ONE);
+static void split(uint32_t n) {
+	uint32_t ch = out.format.channels;
+	uint32_t i;
+
+	if(ch == 1) {
+		memcpy(front_l, wide, n * sizeof(*wide));
+		memcpy(front_r, wide, n * sizeof(*wide));
+		return;
+	}
+
+	for(i = 0; i < n; i++) {
+		front_l[i] = wide[(size_t)i * ch + out.left];
+		front_r[i] = wide[(size_t)i * ch + out.right];
+	}
+}
+
+// mono gets the mean of the two sides of the reverb, the channels past the front pair stay dry
+static void blend(uint32_t at, uint32_t n, float m) {
+	uint32_t ch = out.format.channels;
+	float* x = wide + (size_t)at * ch;
+	const float* l = wet_l + at;
+	const float* r = wet_r + at;
+	float dry = 1.0f - m;
+	float half = 0.5f * m;
+	uint32_t i;
+
+	if(ch == 1) {
+		for(i = 0; i < n; i++) {
+			x[i] = x[i] * dry + (l[i] + r[i]) * half;
 		}
 
 		return;
 	}
 
-	out.gain_now = target;
-	step = ((float)target / GAIN_ONE - g) / (float)((frames + RAMP - 1) / RAMP);
+	for(i = 0; i < n; i++) {
+		float* f = x + (size_t)i * ch;
+
+		f[out.left] = f[out.left] * dry + l[i] * m;
+		f[out.right] = f[out.right] * dry + r[i] * m;
+	}
+}
+
+// at most CHUNK frames, the gain steps while they load, the mix and the volume while they go out
+static void reverb_chunk(uint8_t* dst, const uint8_t* src, uint32_t frames, struct levels* lv) {
+	uint32_t ch = out.format.channels;
+	uint32_t block = lv->ramp ? RAMP : frames;
+	float g = lv->g;
+	uint32_t n;
+	uint32_t i;
+
+	for(i = 0; i < frames; i += n) {
+		n = min_u32(block, frames - i);
+		g += lv->ramp ? lv->g_step : 0.0f;
+		out.ops.load(wide + (size_t)i * ch, src + (size_t)i * out.stride, n * ch, g);
+	}
+
+	lv->g = g;
+	split(frames);
+	reverb_run(front_l, front_r, wet_l, wet_r, frames);
+	for(i = 0; i < frames; i += n) {
+		n = min_u32(block, frames - i);
+		if(lv->ramp) {
+			lv->v += lv->v_step;
+			lv->m += lv->m_step;
+		}
+
+		blend(i, n, lv->m);
+		out.ops.store(dst + (size_t)i * out.stride, wide + (size_t)i * ch, n * ch, lv->v);
+	}
+}
+
+// the level path, the reverb is off
+static void level_blocks(uint8_t* dst, const uint8_t* src, uint32_t frames, struct levels* lv) {
+	uint32_t ch = out.format.channels;
+	uint32_t n;
+
+	if(!lv->ramp) {
+		out.ops.scale(dst, src, frames * ch, lv->g, lv->v);
+		return;
+	}
+
 	for(; frames; frames -= n) {
-		n = frames < RAMP ? frames : RAMP;
-		g += step;
-		out.scale(dst, src, n * ch, g);
+		n = min_u32(frames, RAMP);
+		lv->g += lv->g_step;
+		lv->v += lv->v_step;
+		out.ops.scale(dst, src, n * ch, lv->g, lv->v);
 		dst += (size_t)n * out.stride;
 		src += (size_t)n * out.stride;
 	}
+}
+
+// runs on the realtime thread, a new value is reached in steps over the buffer, a single step would click
+// the reverb runs while the mix is above 0 or on its way down to it, it starts from silence
+static void amplify(uint8_t* dst, const uint8_t* src, uint32_t frames) {
+	uint32_t gain = atomic_load_explicit(&out.gain, memory_order_relaxed);
+	uint32_t volume = atomic_load_explicit(&out.volume, memory_order_relaxed);
+	uint32_t mix = out.reverb_ok ? atomic_load_explicit(&out.mix, memory_order_relaxed) : 0;
+	float blocks = (float)((frames + RAMP - 1) / RAMP);
+	struct levels lv = {
+		.g = (float)gain / GAIN_ONE,
+		.v = (float)volume / LEVEL_ONE,
+		.m = (float)mix / LEVEL_ONE,
+		.ramp = gain != out.gain_now || volume != out.volume_now || mix != out.mix_now,
+	};
+	uint32_t n;
+
+	if(!frames) {
+		out.gain_now = gain;
+		out.volume_now = volume;
+		return;
+	}
+
+	if(lv.ramp) {
+		lv.g_step = (lv.g - (float)out.gain_now / GAIN_ONE) / blocks;
+		lv.v_step = (lv.v - (float)out.volume_now / LEVEL_ONE) / blocks;
+		lv.m_step = (lv.m - (float)out.mix_now / LEVEL_ONE) / blocks;
+		lv.g = (float)out.gain_now / GAIN_ONE;
+		lv.v = (float)out.volume_now / LEVEL_ONE;
+		lv.m = (float)out.mix_now / LEVEL_ONE;
+	}
+
+	if(!mix && !out.mix_now) {
+		out.gain_now = gain;
+		out.volume_now = volume;
+		if(gain == GAIN_ONE && volume == LEVEL_ONE) {
+			memcpy(dst, src, (size_t)frames * out.stride);
+		} else {
+			level_blocks(dst, src, frames, &lv);
+		}
+
+		return;
+	}
+
+	if(!out.mix_now) {
+		reverb_mute();
+	}
+
+	out.gain_now = gain;
+	out.volume_now = volume;
+	out.mix_now = mix;
+	for(; frames; frames -= n) {
+		n = min_u32(frames, CHUNK);
+		reverb_chunk(dst, src, n, &lv);
+		dst += (size_t)n * out.stride;
+		src += (size_t)n * out.stride;
+	}
+}
+
+// the reverb rings on over silence after the last frame, true once it has gone quiet
+static bool ring_out(uint8_t* dst, uint32_t frames) {
+	uint32_t ch = out.format.channels;
+	float m = (float)out.mix_now / LEVEL_ONE;
+	float v = (float)out.volume_now / LEVEL_ONE;
+	float peak = 0.0f;
+	uint32_t n;
+	uint32_t i;
+
+	for(; frames; frames -= n) {
+		n = min_u32(frames, CHUNK);
+		memset(front_l, 0, n * sizeof(*front_l));
+		memset(front_r, 0, n * sizeof(*front_r));
+		memset(wide, 0, (size_t)n * ch * sizeof(*wide));
+		reverb_run(front_l, front_r, wet_l, wet_r, n);
+		blend(0, n, m);
+		for(i = 0; i < n * ch; i++) {
+			float a = fabsf(wide[i]) * v;
+
+			peak = a > peak ? a : peak;
+		}
+
+		out.ops.store(dst, wide, n * ch, v);
+		dst += (size_t)n * out.stride;
+		out.tail = out.tail > n ? out.tail - n : 0;
+	}
+
+	if(peak < TAIL_FLOOR) {
+		out.tail = 0;
+	}
+
+	return !out.tail;
 }
 
 // runs on the realtime thread, takes no lock and makes no call that blocks
@@ -156,9 +347,18 @@ static void on_process(void* data) {
 		atomic_fetch_add_explicit(&out.played, skipped + have, memory_order_relaxed);
 	}
 
+	// the frames past the end of the queue are silence, or the reverb ringing on into it
 	if(have < want) {
-		memset((uint8_t*)d->data + (size_t)have * out.stride, 0, (size_t)(want - have) * out.stride);
-		if(!have && draining && !atomic_load_explicit(&out.drain_sent, memory_order_relaxed)) {
+		uint8_t* rest = (uint8_t*)d->data + (size_t)have * out.stride;
+		bool quiet = true;
+
+		if(draining && out.mix_now && out.tail) {
+			quiet = ring_out(rest, want - have);
+		} else {
+			memset(rest, 0, (size_t)(want - have) * out.stride);
+		}
+
+		if(!have && draining && quiet && !atomic_load_explicit(&out.drain_sent, memory_order_relaxed)) {
 			atomic_store(&out.drain_sent, true);
 			pw_loop_signal_event(out.events, out.drain);
 		}
@@ -286,13 +486,14 @@ static bool open_stream(const struct spa_audio_info_raw* fmt, uint32_t stride, u
 	const struct spa_pod* params[1];
 	struct pw_properties* props;
 	struct spa_audio_info_raw wire = *fmt;
-	gain_fn* scale = gain_for(fmt->format);
+	struct gain_ops ops;
 	uint64_t bytes;
+	uint32_t i;
 	int r;
 
 	wire.rate = (uint32_t)(((uint64_t)fmt->rate * speed + 500000) / 1000000);
 	bytes = (uint64_t)wire.rate * stride * RING_SECONDS;
-	if(atomic_load(&out.failed) || !scale || !wire.rate || !ring_map(&out.ring, bytes < RING_MAX ? (uint32_t)bytes : RING_MAX)) {
+	if(atomic_load(&out.failed) || !gain_for(fmt->format, &ops) || !wire.rate || !ring_map(&out.ring, bytes < RING_MAX ? (uint32_t)bytes : RING_MAX)) {
 		return false;
 	}
 
@@ -315,9 +516,29 @@ static bool open_stream(const struct spa_audio_info_raw* fmt, uint32_t stride, u
 	}
 
 	out.format = *fmt;
-	out.scale = scale;
+	out.ops = ops;
 	out.stride = stride;
+	out.left = 0;
+	out.right = fmt->channels > 1 ? 1 : 0;
+	for(i = 0; i < fmt->channels; i++) {
+		if(fmt->position[i] == SPA_AUDIO_CHANNEL_FL) {
+			out.left = i;
+		} else if(fmt->position[i] == SPA_AUDIO_CHANNEL_FR) {
+			out.right = i;
+		}
+	}
+
+	// the reverb follows the rate of the stream, so the room sounds the same at every speed
+	out.reverb_ok = reverb_rate(wire.rate, CHUNK);
+	if(!out.reverb_ok && !out.reverb_warned) {
+		report("warning: reverb: %s, the reverb is off", strerror(ENOMEM));
+		out.reverb_warned = true;
+	}
+
 	out.gain_now = atomic_load(&out.gain);
+	out.volume_now = atomic_load(&out.volume);
+	out.mix_now = out.reverb_ok ? atomic_load(&out.mix) : 0;
+	out.tail = TAIL_SECONDS * wire.rate;
 	out.reserve = out.ring.size / RESERVE_DIV / stride * stride;
 	out.urgent = 0;
 	atomic_store(&out.drain_sent, false);
@@ -441,6 +662,14 @@ void out_pause(bool paused) {
 
 void out_gain(float gain) {
 	atomic_store(&out.gain, (uint32_t)(gain * GAIN_ONE + 0.5f));
+}
+
+void out_volume(float volume) {
+	atomic_store(&out.volume, (uint32_t)(volume * LEVEL_ONE + 0.5f));
+}
+
+void out_reverb(float mix) {
+	atomic_store(&out.mix, (uint32_t)(mix * LEVEL_ONE + 0.5f));
 }
 
 void out_interrupt(bool on) {
