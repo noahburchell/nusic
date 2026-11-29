@@ -98,6 +98,7 @@ the reverb works on the front left and right channels, the others stay dry
 
 ** credit
 assisted by fable 5.2 and opus 5.5.... yeah yeah i know shoot me, its a music player
+
 oh and sovereign point crisp dry white
 
 ** license
