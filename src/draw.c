@@ -19,7 +19,7 @@ enum fit {
 
 // the width of the left column of controls, without them the title keeps the width of the values
 static const int column_w[] = {
-	[FIT_BUTTONS] = LABEL_W + 1 + VALUE_W + 5,
+	[FIT_BUTTONS] = LABEL_W + 1 + VALUE_W + 4,
 	[FIT_LABELS] = LABEL_W + 1 + VALUE_W,
 	[FIT_VALUES] = VALUE_W,
 	[FIT_NONE] = VALUE_W,
@@ -221,20 +221,28 @@ static int block_w(enum fit f) {
 	return 2 * column_w[f] + RATE_W - VALUE_W + COLUMN_GAP;
 }
 
-// label, gap 1, value, gap 2, - and + with a space between, the right column is as much wider as RATE_W is
+// label, gap 1, then the value between two arrows a space from it, the right column is as much wider as RATE_W is
 static void place_controls(enum fit f) {
 	int x = ui.w - 2 - block_w(f);
 	int col;
 
 	for(col = 0; col < CTL_COLS; col++) {
-		int w = column_w[f] + (col ? RATE_W - VALUE_W : 0);
-		int buttons = f == FIT_BUTTONS ? 5 : 0;
+		int vw = col ? RATE_W : VALUE_W;
+		int v = f == FIT_VALUES ? x : x + LABEL_W + 1;
 
 		ui.ctl_x[col] = x;
-		ui.ctl_end[col] = x + w + (buttons ? 1 : 0);
-		ui.value_x[col] = x + w - buttons - (col ? RATE_W : VALUE_W);
-		ui.minus_x[col] = buttons ? x + w - 3 : 0;
-		x += w + COLUMN_GAP;
+		ui.lower_x[col] = 0;
+		ui.raise_x[col] = 0;
+		ui.ctl_end[col] = v + vw;
+		if(f == FIT_BUTTONS) {
+			ui.lower_x[col] = v;
+			v += 2;
+			ui.raise_x[col] = v + vw + 1;
+			ui.ctl_end[col] = ui.raise_x[col] + 2;
+		}
+
+		ui.value_x[col] = v;
+		x += column_w[f] + vw - VALUE_W + COLUMN_GAP;
 	}
 }
 
@@ -246,9 +254,10 @@ static void draw_control(int y, int col, const char* label, const char* value, b
 
 	attrset(changed ? ACCENT | A_BOLD : A_NORMAL);
 	mvprintw(y, ui.value_x[col], "%*s", col ? RATE_W : VALUE_W, value);
-	if(ui.minus_x[col]) {
+	if(ui.lower_x[col]) {
 		attrset(A_BOLD);
-		mvaddstr(y, ui.minus_x[col], "- +");
+		text(y, ui.lower_x[col], 1, ui.g->lower, false);
+		text(y, ui.raise_x[col], 1, ui.g->raise, false);
 	}
 
 	attrset(A_NORMAL);

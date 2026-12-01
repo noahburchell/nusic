@@ -63,17 +63,17 @@ the reverb works on the front left and right channels, the others stay dry
 | q, C-c | quit              |
 
 ** mouse
-| click on a row               | select the row                                          |
-| click on a pane title        | go to the pane                                          |
-| double click                 | the same as enter on an album, a track or a queue entry |
-| right click                  | the same as a                                           |
-| wheel                        | scroll the list under the pointer                       |
-| click on the play bar        | previous track, pause or resume, next track, repeat     |
-| click on the progress bar    | seek to that place                                      |
-| click on - or + of a control | move the value one step                                 |
-| wheel on a control           | move the value one step                                 |
-| right click on a control     | set it to 0 dB, 100%, 1.00x or 0%                       |
-| click on the rate value      | the same as \                                           |
+| click on a row                 | select the row                                          |
+| click on a pane title          | go to the pane                                          |
+| double click                   | the same as enter on an album, a track or a queue entry |
+| right click                    | the same as a                                           |
+| wheel                          | scroll the list under the pointer                       |
+| click on the play bar          | previous track, pause or resume, next track, repeat     |
+| click on the progress bar      | seek to that place                                      |
+| click on an arrow of a control | move the value one step                                 |
+| wheel on a control             | move the value one step                                 |
+| right click on a control       | set it to 0 dB, 100%, 1.00x or 0%                       |
+| click on the rate value        | the same as \                                           |
 
 ** config
 =$XDG_CONFIG_HOME/nusic/config=, XDG_CONFIG_HOME defaults to =~/.config=

@@ -49,6 +49,8 @@ struct glyphs {
 	const char* elapsed;
 	const char* knob;
 	const char* repeat;
+	const char* lower;
+	const char* raise;
 };
 
 struct row {
@@ -67,7 +69,7 @@ struct list {
 // otherwise only tab shows, x and w give every pane its columns either way
 // the hit boxes of the titles and of the bar are set when they are drawn
 // ctl_x is where a column of controls starts, 0 when the controls do not show, ctl_end the column after its last hit box
-// minus_x is 0 without the buttons, + sits two columns right of -
+// lower_x and raise_x are the arrows either side of a value, 0 without them
 struct screen {
 	const struct library* lib;
 	const struct glyphs*  g;
@@ -99,7 +101,8 @@ struct screen {
 	int                   ctl_x[CTL_COLS];
 	int                   ctl_end[CTL_COLS];
 	int                   value_x[CTL_COLS];
-	int                   minus_x[CTL_COLS];
+	int                   lower_x[CTL_COLS];
+	int                   raise_x[CTL_COLS];
 	uint32_t              bar_ms;
 	enum pane             focus;
 	enum pane             tab;

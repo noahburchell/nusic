@@ -68,7 +68,7 @@ static void usage(void) {
 	       "  right click     add the track, the album or the artist to the end of the queue\n"
 	       "  wheel           scroll the list under the pointer\n"
 	       "  progress bar    click to seek\n"
-	       "  controls        click - or + beside the value or use the wheel to move it by one step,\n"
+	       "  controls        click the arrow either side of the value or use the wheel to move it by one step,\n"
 	       "                  right click to set it to 0 dB, 100%%, 1.00x or 0%%\n"
 	       "  rate value      click to switch between steps of 0.05x and steps of 1 semitone\n"
 	       "\n"

@@ -27,8 +27,8 @@
 #define KEY_ENTRY_UP   (KEY_MAX + 1000)
 #define KEY_ENTRY_DOWN (KEY_MAX + 1001)
 
-static const struct glyphs cp437 = { "◄◄", "►►", "► ", "▌▌", "►", "▌", "═", "■", "∞" };
-static const struct glyphs ascii = { "<<", ">>", "> ", "||", ">", "|", "=", "#", "R" };
+static const struct glyphs cp437 = { "◄◄", "►►", "► ", "▌▌", "►", "▌", "═", "■", "∞", "◄", "►" };
+static const struct glyphs ascii = { "<<", ">>", "> ", "||", ">", "|", "=", "#", "R", "<", ">" };
 
 struct screen ui = { .msg_lock = PTHREAD_MUTEX_INITIALIZER, .tab = PANE_PAGE };
 
@@ -324,16 +324,17 @@ static enum control control_at(int x, int y) {
 	return CTL_NONE;
 }
 
-// a button takes the column beside it that faces away from the other one
-// the value of the rate is the switch between its two units
+// an arrow takes the space either side of it, the value of the rate is the switch between its two units
 static void click_control(enum control c, int x) {
-	int m = ui.minus_x[c == CTL_SPEED || c == CTL_REVERB];
+	int col = c == CTL_SPEED || c == CTL_REVERB;
+	int lo = ui.lower_x[col];
+	int hi = ui.raise_x[col];
 
 	if(c == CTL_SPEED && x >= ui.value_x[1] && x < ui.value_x[1] + RATE_W) {
 		ui.semitones = !ui.semitones;
-	} else if(m && (x == m - 1 || x == m)) {
+	} else if(lo && x >= lo - 1 && x <= lo + 1) {
 		nudge(c, -1);
-	} else if(m && (x == m + 2 || x == m + 3)) {
+	} else if(hi && x >= hi - 1 && x <= hi + 1) {
 		nudge(c, 1);
 	}
 }
