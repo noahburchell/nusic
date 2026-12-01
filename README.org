@@ -55,8 +55,9 @@ this time, the n was not just my initial but also ncurses
 | rate   | 0.50x to 2.00x, which is -12 st to 12 st, speed and pitch together       |
 | reverb | 0% to 100% in steps of 5%, the share of reverb, 100% leaves no dry sound |
 
-the audio goes through the gain, then the reverb, then the volume, the volume never clips
-the reverb works on the front left and right channels, the others stay dry
+goes through: gain -> reverb -> volume
+
+reverb works on the front left and right channels
 
 *** other
 | C-l    | redraw the screen |
