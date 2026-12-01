@@ -15,7 +15,7 @@ enum {
 	ROW_SPACE,
 };
 
-// the sliders of the play bar, a page shows two of them
+// the controls of the play bar, gain over volume in the left column, rate over reverb in the right
 enum control {
 	CTL_NONE,
 	CTL_GAIN,
@@ -24,7 +24,11 @@ enum control {
 	CTL_REVERB,
 };
 
-#define CTL_PAGES 2
+#define CTL_COLS 2
+
+// the columns of a value, the rate takes one more for +0.8 st
+#define VALUE_W 6
+#define RATE_W  7
 
 // in the order they sit on the screen
 enum pane {
@@ -62,7 +66,8 @@ struct list {
 // the page and the queue share the main_w columns from main_x on, side by side when split,
 // otherwise only tab shows, x and w give every pane its columns either way
 // the hit boxes of the titles and of the bar are set when they are drawn
-// ctl_x is where the sliders start, 0 when they do not show, knob_w is 0 without the sliders, ctl_page 1 shows rate and reverb
+// ctl_x is where a column of controls starts, 0 when the controls do not show, ctl_end the column after its last hit box
+// minus_x is 0 without the buttons, + sits two columns right of -
 struct screen {
 	const struct library* lib;
 	const struct glyphs*  g;
@@ -91,13 +96,10 @@ struct screen {
 	int                   repeat_x;
 	int                   bar_x;
 	int                   bar_w;
-	int                   ctl_x;
-	int                   knob_x;
-	int                   knob_w;
-	int                   value_x;
-	int                   ctl_page;
-	int                   ctl_tab_x[CTL_PAGES];
-	int                   ctl_tab_end[CTL_PAGES];
+	int                   ctl_x[CTL_COLS];
+	int                   ctl_end[CTL_COLS];
+	int                   value_x[CTL_COLS];
+	int                   minus_x[CTL_COLS];
 	uint32_t              bar_ms;
 	enum pane             focus;
 	enum pane             tab;
@@ -112,11 +114,6 @@ extern struct screen ui;
 int clamp(int v, int lo, int hi);
 bool too_small(void);
 bool shown(enum pane p);
-// the column of the knob of a slider, the scale of the speed is the unit that shows,
-// 1.00x is a third along it and 0 st in its middle
-int control_knob(enum control c);
-// the page that shows the slider
-int control_page(enum control c);
 // draws everything, draw_bar only the play bar
 void draw(void);
 void draw_bar(void);

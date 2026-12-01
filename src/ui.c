@@ -305,50 +305,37 @@ static void reset(enum control c) {
 	}
 }
 
-// a key moves a slider on the page that does not show, so that page comes up first
-static void nudge_key(enum control c, int dir) {
-	ui.ctl_page = control_page(c);
-	nudge(c, dir);
-}
-
-static void reset_key(enum control c) {
-	ui.ctl_page = control_page(c);
-	reset(c);
-}
-
 // the control of the play bar that shows at x, y
 static enum control control_at(int x, int y) {
-	if(!ui.ctl_x || x < ui.ctl_x || x > ui.w - 3) {
+	static const enum control grid[CTL_COLS][2] = { { CTL_GAIN, CTL_VOLUME }, { CTL_SPEED, CTL_REVERB } };
+	int row = y - (ui.h - 3);
+	int col;
+
+	if(row < 0 || row > 1) {
 		return CTL_NONE;
 	}
 
-	if(y == ui.h - 3) {
-		return ui.ctl_page ? CTL_SPEED : CTL_GAIN;
-	}
-
-	if(y == ui.h - 2) {
-		return ui.ctl_page ? CTL_REVERB : CTL_VOLUME;
+	for(col = 0; col < CTL_COLS; col++) {
+		if(ui.ctl_x[col] && x >= ui.ctl_x[col] && x < ui.ctl_end[col]) {
+			return grid[col][row];
+		}
 	}
 
 	return CTL_NONE;
 }
 
-// a slider has fewer columns than values, so a click moves one step towards the pointer and no further
+// a button takes the column beside it that faces away from the other one
 // the value of the rate is the switch between its two units
 static void click_control(enum control c, int x) {
-	int col = x - ui.knob_x;
-	int at = control_knob(c);
+	int m = ui.minus_x[c == CTL_SPEED || c == CTL_REVERB];
 
-	if(c == CTL_SPEED && x >= ui.value_x) {
+	if(c == CTL_SPEED && x >= ui.value_x[1] && x < ui.value_x[1] + RATE_W) {
 		ui.semitones = !ui.semitones;
-		return;
+	} else if(m && (x == m - 1 || x == m)) {
+		nudge(c, -1);
+	} else if(m && (x == m + 2 || x == m + 3)) {
+		nudge(c, 1);
 	}
-
-	if(!ui.knob_w || col < 0 || col >= ui.knob_w || col == at) {
-		return;
-	}
-
-	nudge(c, col < at ? -1 : 1);
 }
 
 static bool double_click(enum pane p, int row) {
@@ -420,23 +407,11 @@ static void click_title(int x) {
 	}
 }
 
-static void click_page(int x) {
-	int i;
-
-	for(i = 0; i < CTL_PAGES; i++) {
-		if(x >= ui.ctl_tab_x[i] && x < ui.ctl_tab_end[i]) {
-			ui.ctl_page = i;
-		}
-	}
-}
-
 static void click(int x, int y) {
 	if(!y) {
 		click_title(x);
 	} else if(y >= 1 && y <= ui.rows) {
 		click_list(x, y - 1, false);
-	} else if(y == ui.h - 4) {
-		click_page(x);
 	} else if(control_at(x, y)) {
 		click_control(control_at(x, y), x);
 	} else if(y == ui.h - 3) {
@@ -613,47 +588,43 @@ static void key(int ch) {
 			player_repeat();
 			break;
 		case '-':
-			nudge_key(CTL_GAIN, -1);
+			nudge(CTL_GAIN, -1);
 			break;
 		case '=':
-			nudge_key(CTL_GAIN, 1);
+			nudge(CTL_GAIN, 1);
 			break;
 		case '0':
-			reset_key(CTL_GAIN);
+			reset(CTL_GAIN);
 			break;
 		case '_':
-			nudge_key(CTL_VOLUME, -1);
+			nudge(CTL_VOLUME, -1);
 			break;
 		case '+':
-			nudge_key(CTL_VOLUME, 1);
+			nudge(CTL_VOLUME, 1);
 			break;
 		case ')':
-			reset_key(CTL_VOLUME);
+			reset(CTL_VOLUME);
 			break;
 		case '[':
-			nudge_key(CTL_SPEED, -1);
+			nudge(CTL_SPEED, -1);
 			break;
 		case ']':
-			nudge_key(CTL_SPEED, 1);
+			nudge(CTL_SPEED, 1);
 			break;
 		case '1':
-			reset_key(CTL_SPEED);
+			reset(CTL_SPEED);
 			break;
 		case '{':
-			nudge_key(CTL_REVERB, -1);
+			nudge(CTL_REVERB, -1);
 			break;
 		case '}':
-			nudge_key(CTL_REVERB, 1);
+			nudge(CTL_REVERB, 1);
 			break;
 		case '!':
-			reset_key(CTL_REVERB);
+			reset(CTL_REVERB);
 			break;
 		case '\\':
-			ui.ctl_page = control_page(CTL_SPEED);
 			ui.semitones = !ui.semitones;
-			break;
-		case 's':
-			ui.ctl_page = !ui.ctl_page;
 			break;
 		case 27:
 			meta_key(getch());

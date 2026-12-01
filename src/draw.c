@@ -5,9 +5,25 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define MIDDLE_W 28
-#define KNOB_W   14
-#define VALUE_W  7
+#define MIDDLE_W   28
+#define LABEL_W    6
+#define COLUMN_GAP 3
+
+// how much of the controls fits beside a middle of MIDDLE_W columns
+enum fit {
+	FIT_BUTTONS,
+	FIT_LABELS,
+	FIT_VALUES,
+	FIT_NONE,
+};
+
+// the width of the left column of controls, without them the title keeps the width of the values
+static const int column_w[] = {
+	[FIT_BUTTONS] = LABEL_W + 1 + VALUE_W + 5,
+	[FIT_LABELS] = LABEL_W + 1 + VALUE_W,
+	[FIT_VALUES] = VALUE_W,
+	[FIT_NONE] = VALUE_W,
+};
 
 static attr_t title_attr(enum pane p) {
 	if(p == ui.focus) {
@@ -181,35 +197,7 @@ static void draw_queue(void) {
 	attrset(A_NORMAL);
 }
 
-static int knob_at(int v, int min, int max) {
-	return (v - min) * (ui.knob_w - 1) / (max - min);
-}
-
-int control_knob(enum control c) {
-	if(c == CTL_GAIN) {
-		return knob_at(ui.s.gain, GAIN_MIN, GAIN_MAX);
-	}
-
-	if(c == CTL_VOLUME) {
-		return knob_at(ui.s.volume, 0, VOLUME_MAX);
-	}
-
-	if(c == CTL_REVERB) {
-		return knob_at(ui.s.reverb, 0, REVERB_MAX);
-	}
-
-	if(ui.semitones) {
-		return knob_at(speed_pitch(ui.s.speed), PITCH_MIN, PITCH_MAX);
-	}
-
-	return knob_at(ui.s.speed, SPEED_MIN, SPEED_MAX);
-}
-
-int control_page(enum control c) {
-	return c == CTL_SPEED || c == CTL_REVERB;
-}
-
-// a pitch between two semitones shows its tenth, past 10 st without the space so that it fits VALUE_W
+// a pitch between two semitones shows its tenth, past 10 st without the space so that it fits RATE_W
 static void speed_text(char* buf, size_t size, int speed) {
 	int v;
 	int tenths;
@@ -229,126 +217,90 @@ static void speed_text(char* buf, size_t size, int speed) {
 	}
 }
 
-// label 5 columns, slider, gap 1, value VALUE_W, without the slider only the value shows
-static void draw_control(int y, const char* label, const char* value, int at, bool changed) {
-	int i;
+static int block_w(enum fit f) {
+	return 2 * column_w[f] + RATE_W - VALUE_W + COLUMN_GAP;
+}
+
+// label, gap 1, value, gap 2, - and + with a space between, the right column is as much wider as RATE_W is
+static void place_controls(enum fit f) {
+	int x = ui.w - 2 - block_w(f);
+	int col;
+
+	for(col = 0; col < CTL_COLS; col++) {
+		int w = column_w[f] + (col ? RATE_W - VALUE_W : 0);
+		int buttons = f == FIT_BUTTONS ? 5 : 0;
+
+		ui.ctl_x[col] = x;
+		ui.ctl_end[col] = x + w + (buttons ? 1 : 0);
+		ui.value_x[col] = x + w - buttons - (col ? RATE_W : VALUE_W);
+		ui.minus_x[col] = buttons ? x + w - 3 : 0;
+		x += w + COLUMN_GAP;
+	}
+}
+
+static void draw_control(int y, int col, const char* label, const char* value, bool changed) {
+	if(ui.value_x[col] > ui.ctl_x[col]) {
+		attrset(A_DIM);
+		mvaddstr(y, ui.ctl_x[col], label);
+	}
 
 	attrset(changed ? ACCENT | A_BOLD : A_NORMAL);
-	mvprintw(y, ui.value_x, "%*s", VALUE_W, value);
-	if(!ui.knob_w) {
-		attrset(A_NORMAL);
-		return;
+	mvprintw(y, ui.value_x[col], "%*s", col ? RATE_W : VALUE_W, value);
+	if(ui.minus_x[col]) {
+		attrset(A_BOLD);
+		mvaddstr(y, ui.minus_x[col], "- +");
 	}
 
-	attrset(A_DIM);
-	mvaddstr(y, ui.ctl_x, label);
-	attrset(ACCENT | A_BOLD);
-	for(i = 0; i < at; i++) {
-		text(y, ui.knob_x + i, 1, ui.g->elapsed, false);
-	}
-
-	text(y, ui.knob_x + at, 1, ui.g->knob, false);
-	attrset(A_DIM);
-	mvhline(y, ui.knob_x + at + 1, ACS_HLINE, ui.knob_w - at - 1);
 	attrset(A_NORMAL);
 }
 
-static const char* const page_title[CTL_PAGES] = { "gain vol", "rate verb" };
-
-static int draw_tab(int page, int x) {
-	attrset(page == ui.ctl_page ? A_BOLD : A_DIM);
-	mvprintw(ui.h - 4, x, " %s ", page_title[page]);
-	attrset(A_NORMAL);
-	ui.ctl_tab_x[page] = x;
-	ui.ctl_tab_end[page] = x + (int)strlen(page_title[page]) + 2;
-
-	return ui.ctl_tab_end[page];
-}
-
-// the titles of the pages end two columns before the right corner of the line above the bar
-// where both would reach the divider of the artists only the one that shows is drawn
-static void draw_tabs(void) {
-	int both = (int)(strlen(page_title[0]) + strlen(page_title[1])) + 5;
-	int x = ui.w - 3 - both;
-	int i;
-
-	for(i = 0; i < CTL_PAGES; i++) {
-		ui.ctl_tab_x[i] = 0;
-		ui.ctl_tab_end[i] = 0;
-	}
-
-	if(x <= ui.side + 2) {
-		draw_tab(ui.ctl_page, ui.w - 5 - (int)strlen(page_title[ui.ctl_page]));
-		return;
-	}
-
-	for(i = 0; i < CTL_PAGES; i++) {
-		x = draw_tab(i, x) + 1;
-	}
-}
-
-// the sliders get a block as wide as the one of the title, which centres the middle of the bar
-// a bar too narrow for that leaves the middle MIDDLE_W columns, returns the columns taken, 0 when no value fits
-static int draw_controls(int y, int cw, int left) {
+static void draw_controls(int y) {
 	const struct play_status* s = &ui.s;
-	char top[16];
-	char bottom[16];
-	int room = cw - MIDDLE_W;
-	bool even = room >= left;
-	int inside = even ? left - 1 : room - 2;
+	char buf[16];
 
-	ui.knob_w = clamp(inside - 6 - VALUE_W, 0, KNOB_W);
-	if(ui.knob_w < 6) {
-		ui.knob_w = 0;
-	}
-
-	if(inside < VALUE_W) {
-		ui.ctl_x = 0;
-		ui.ctl_tab_end[0] = 0;
-		ui.ctl_tab_end[1] = 0;
-		return 0;
-	}
-
-	ui.value_x = ui.w - 2 - VALUE_W;
-	ui.knob_x = ui.value_x - 1 - ui.knob_w;
-	ui.ctl_x = ui.knob_w ? ui.knob_x - 5 : ui.value_x;
-	if(!ui.ctl_page) {
-		snprintf(top, sizeof(top), s->gain ? "%+d dB" : "%d dB", s->gain);
-		snprintf(bottom, sizeof(bottom), "%d%%", s->volume);
-		draw_control(y, "gain", top, control_knob(CTL_GAIN), s->gain != 0);
-		draw_control(y + 1, "vol", bottom, control_knob(CTL_VOLUME), s->volume != VOLUME_MAX);
-	} else {
-		speed_text(top, sizeof(top), s->speed);
-		snprintf(bottom, sizeof(bottom), "%d%%", s->reverb);
-		draw_control(y, "rate", top, control_knob(CTL_SPEED), s->speed != SPEED_UNITY);
-		draw_control(y + 1, "verb", bottom, control_knob(CTL_REVERB), s->reverb != 0);
-	}
-
-	draw_tabs();
-
-	return even ? left : ui.w - 2 - ui.ctl_x + 2;
+	snprintf(buf, sizeof(buf), s->gain ? "%+d dB" : "%d dB", s->gain);
+	draw_control(y, 0, "gain", buf, s->gain != 0);
+	snprintf(buf, sizeof(buf), "%d%%", s->volume);
+	draw_control(y + 1, 0, "volume", buf, s->volume != VOLUME_MAX);
+	speed_text(buf, sizeof(buf), s->speed);
+	draw_control(y, 1, "rate", buf, s->speed != SPEED_UNITY);
+	snprintf(buf, sizeof(buf), "%d%%", s->reverb);
+	draw_control(y + 1, 1, "reverb", buf, s->reverb != 0);
 }
 
+// the title and the controls take blocks of the same width, so the middle sits on the centre column
+// without the controls the title keeps the width of the values and the middle takes the rest
 void draw_bar(void) {
 	const struct play_status* s = &ui.s;
 	char pos[16] = "";
 	char dur[16] = "";
 	char line[512];
+	enum fit f = FIT_BUTTONS;
 	int y = ui.h - 3;
-	int inner = ui.w - 2;
-	int left = clamp(inner * 32 / 100, 12, 46);
-	int cx;
-	int cw;
+	int side;
+	int mx;
+	int mw;
 	int tw;
 	int filled = 0;
 	int i;
 
-	cx = 1 + left + 1;
-	cw = ui.w - 2 - cx;
+	while(f < FIT_NONE && ui.w - 8 - 2 * block_w(f) < MIDDLE_W) {
+		f++;
+	}
+
+	side = block_w(f);
+	mx = side + 4;
+	mw = f == FIT_NONE ? ui.w - 6 - side : ui.w - 8 - 2 * side;
 	attrset(A_NORMAL);
-	mvhline(y, 1, ' ', inner);
-	mvhline(y + 1, 1, ' ', inner);
-	cw -= draw_controls(y, cw, left);
+	mvhline(y, 1, ' ', ui.w - 2);
+	mvhline(y + 1, 1, ' ', ui.w - 2);
+	ui.ctl_x[0] = 0;
+	ui.ctl_x[1] = 0;
+	if(f != FIT_NONE) {
+		place_controls(f);
+		draw_controls(y);
+	}
+
 	if(s->track) {
 		const struct album* al = &ui.lib->albums[s->track->album];
 
@@ -356,17 +308,17 @@ void draw_bar(void) {
 		time_text(dur, sizeof(dur), s->track->duration);
 		snprintf(line, sizeof(line), "%s - %s", s->track->artist, al->title);
 		attrset(A_BOLD);
-		text(y, 2, left - 1, s->track->title, false);
+		text(y, 2, side, s->track->title, false);
 		attrset(A_DIM);
-		text(y + 1, 2, left - 1, line, false);
+		text(y + 1, 2, side, line, false);
 		attrset(A_NORMAL);
 	}
 
-	// the three transport buttons are centred, the repeat mark hangs off their right
-	ui.prev_x = cx + (cw - 12) / 2;
-	ui.play_x = ui.prev_x + 5;
-	ui.next_x = ui.prev_x + 10;
-	ui.repeat_x = ui.prev_x + 15;
+	// prev and next sit at the same distance either side of play, the repeat mark above the end of the duration
+	ui.play_x = mx + (mw - 2) / 2;
+	ui.prev_x = ui.play_x - 5;
+	ui.next_x = ui.play_x + 5;
+	ui.repeat_x = mx + mw - 1;
 	text(y, ui.prev_x, 2, ui.g->prev, false);
 	text(y, ui.play_x, 2, s->state == PLAY_PLAYING ? ui.g->pause : ui.g->play, false);
 	text(y, ui.next_x, 2, ui.g->next, false);
@@ -378,15 +330,15 @@ void draw_bar(void) {
 
 	attrset(A_NORMAL);
 	tw = (int)strlen(dur) < 4 ? 4 : (int)strlen(dur);
-	ui.bar_x = cx + tw + 1;
-	ui.bar_w = cw - 2 * tw - 3;
+	ui.bar_x = mx + tw + 1;
+	ui.bar_w = mw - 2 * tw - 2;
 	ui.bar_ms = s->track ? s->track->duration : 0;
 	if(ui.bar_w < 4) {
 		ui.bar_w = 0;
 		return;
 	}
 
-	mvprintw(y + 1, cx, "%*s", tw, pos);
+	mvprintw(y + 1, mx, "%*s", tw, pos);
 	mvprintw(y + 1, ui.bar_x + ui.bar_w + 1, "%s", dur);
 	if(ui.bar_ms) {
 		filled = (int)((uint64_t)s->position * (uint32_t)(ui.bar_w - 1) / ui.bar_ms);
