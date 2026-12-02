@@ -24,12 +24,21 @@ void out_flush(void);
 void out_drain(void);
 bool out_drained(void);
 void out_pause(bool paused);
-// every sample is multiplied by gain and clipped at full scale, 1 leaves the audio as it is
-void out_gain(float gain);
-// the last factor before the stream, from 0 to 1, it cannot clip
-void out_volume(float volume);
-// the share of reverb in the front pair, from 0 to 1, where 1 is the reverb alone
-void out_reverb(float mix);
+// in the order the audio goes through them: the gain factor, the bass boost in dB, the width with 1 as recorded,
+// the knee of the clip from 0 to 1 of full scale, the share of reverb in the front pair, the volume factor that cannot clip
+enum out_level {
+	OUT_GAIN,
+	OUT_BASS,
+	OUT_WIDTH,
+	OUT_KNEE,
+	OUT_MIX,
+	OUT_VOLUME,
+	OUT_LEVELS,
+};
+
+void out_level(enum out_level l, float v);
+// the bit depth of the crush after the clip, 0 is off
+void out_crush(uint32_t bits);
 // while set, out_wait returns 0 without blocking
 void out_interrupt(bool on);
 // frames played or skipped since out_open

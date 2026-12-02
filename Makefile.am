@@ -35,6 +35,8 @@ nusic_SOURCES = \
 	src/decode.c \
 	src/decode.h \
 	src/draw.c \
+	src/fx.c \
+	src/fx.h \
 	src/gain.c \
 	src/gain.h \
 	src/library.c \

@@ -15,14 +15,16 @@
 #define CONF_MAX 8192
 
 // the config that the first run writes, the default of every key is read from it
-static const char defaults[] = "soft-clip=false\n"
-                               "soft-clip-knee=0.8\n"
-                               "gain-default=0\n"
+static const char defaults[] = "gain-default=0\n"
                                "volume-default=100\n"
                                "rate-default=0st\n"
                                "rate-default-unit=st\n"
                                "reverb-default=0\n"
                                "reverb-model=freeverb\n"
+                               "bass-default=0\n"
+                               "clip-default=1\n"
+                               "width-default=100\n"
+                               "crush-default=off\n"
                                "always-tabbed=false\n"
                                "sort-ignore-articles=false\n";
 
@@ -69,38 +71,6 @@ static bool unit(const char* v, bool* semitones) {
 	}
 
 	*semitones = st;
-
-	return true;
-}
-
-// digits around at most one point, from 0 to 1, strtod would take the decimal comma of a locale instead
-static bool share(const char* v, double* out) {
-	double n = 0.0;
-	double div = 1.0;
-	bool digits = false;
-	bool point = false;
-
-	for(; *v; v++) {
-		if(*v == '.' && !point) {
-			point = true;
-			continue;
-		}
-
-		if(*v < '0' || *v > '9') {
-			return false;
-		}
-
-		n = n * 10.0 + (double)(*v - '0');
-		div *= point ? 10.0 : 1.0;
-		digits = true;
-	}
-
-	// too many digits make both infinite, their quotient then fails the comparison
-	if(!digits || !(n / div <= 1.0)) {
-		return false;
-	}
-
-	*out = n / div;
 
 	return true;
 }
@@ -156,6 +126,19 @@ static bool whole(const char* v, int lo, int hi, int* out) {
 	return true;
 }
 
+// 0 to 1 in hundredths, the knee of the soft clip
+static bool knee(const char* v, int* out) {
+	int n;
+
+	if(!fixed(v, strlen(v), 2, &n) || n < 0 || n > CLIP_HARD) {
+		return false;
+	}
+
+	*out = n;
+
+	return true;
+}
+
 // 0.50x to 2.00x in hundredths, or -12st to 12st in tenths of a semitone
 static bool rate(const char* v, int* speed) {
 	size_t len = strlen(v);
@@ -183,6 +166,24 @@ static bool rate(const char* v, int* speed) {
 	return true;
 }
 
+// a bit depth or off, as a level of the crush
+static bool crush(const char* v, int* level) {
+	int bits;
+
+	if(!strcmp(v, "off")) {
+		*level = 0;
+		return true;
+	}
+
+	if(!whole(v, 1, CRUSH_MAX, &bits)) {
+		return false;
+	}
+
+	*level = CRUSH_MAX + 1 - bits;
+
+	return true;
+}
+
 static bool model(const char* v, enum reverb_model* out) {
 	if(!strcmp(v, "freeverb")) {
 		*out = REVERB_FREEVERB;
@@ -201,17 +202,11 @@ static bool set(const char* path, unsigned line, const char* key, const char* v)
 	const char* expected;
 	bool ok;
 
-	if(!strcmp(key, "soft-clip")) {
-		ok = flag(v, &conf.soft_clip);
-		expected = "true or false";
-	} else if(!strcmp(key, "soft-clip-knee")) {
-		ok = share(v, &conf.knee);
-		expected = "0 to 1";
-	} else if(!strcmp(key, "gain-default")) {
-		ok = whole(v, GAIN_MIN, GAIN_MAX, &conf.gain);
+	if(!strcmp(key, "gain-default")) {
+		ok = whole(v, GAIN_MIN, GAIN_MAX, &conf.level[LEVEL_GAIN]);
 		expected = "-40 to 24";
 	} else if(!strcmp(key, "volume-default")) {
-		ok = whole(v, 0, VOLUME_MAX, &conf.volume);
+		ok = whole(v, 0, VOLUME_MAX, &conf.level[LEVEL_VOLUME]);
 		expected = "0 to 100";
 	} else if(!strcmp(key, "rate-default")) {
 		ok = rate(v, &conf.speed);
@@ -220,11 +215,23 @@ static bool set(const char* path, unsigned line, const char* key, const char* v)
 		ok = unit(v, &conf.semitones);
 		expected = "x or st";
 	} else if(!strcmp(key, "reverb-default")) {
-		ok = whole(v, 0, REVERB_MAX, &conf.reverb);
+		ok = whole(v, 0, REVERB_MAX, &conf.level[LEVEL_REVERB]);
 		expected = "0 to 100";
 	} else if(!strcmp(key, "reverb-model")) {
 		ok = model(v, &conf.reverb_model);
 		expected = "freeverb, plate or hall";
+	} else if(!strcmp(key, "bass-default")) {
+		ok = whole(v, 0, BASS_MAX, &conf.level[LEVEL_BASS]);
+		expected = "0 to 24";
+	} else if(!strcmp(key, "clip-default")) {
+		ok = knee(v, &conf.level[LEVEL_CLIP]);
+		expected = "0 to 1";
+	} else if(!strcmp(key, "width-default")) {
+		ok = whole(v, 0, WIDTH_MAX, &conf.level[LEVEL_WIDTH]);
+		expected = "0 to 200";
+	} else if(!strcmp(key, "crush-default")) {
+		ok = crush(v, &conf.level[LEVEL_CRUSH]);
+		expected = "off or 1 to 12";
 	} else if(!strcmp(key, "always-tabbed")) {
 		ok = flag(v, &conf.always_tabbed);
 		expected = "true or false";

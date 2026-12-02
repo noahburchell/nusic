@@ -5,30 +5,23 @@
 // the loops round half away from zero without a call into libm
 // gcc vectorises them only with -fno-trapping-math, which configure sets
 
-// the soft clip is straight up to the knee, from there a parabola bends it into full scale
-// the parabola ends flat where the straight line would be at 2 - knee, all three are for a full scale of 1
-static bool soft;
-static double soft_at;
-static double soft_end;
-static double soft_bend;
+void clip_knee(struct clip* c, float knee) {
+	double k = knee < 0.0f ? 0.0 : (double)knee;
 
-void gain_soft(bool on, double knee) {
-	soft = on && knee < 1.0;
-	if(!soft) {
+	if(k >= 1.0) {
+		*c = (struct clip){ 1.0, 1.0, 0.0, false };
 		return;
 	}
 
-	soft_at = knee;
-	soft_end = 2.0 - knee;
-	soft_bend = 1.0 / (4.0 * (1.0 - knee));
+	*c = (struct clip){ k, 2.0 - k, 1.0 / (4.0 * (1.0 - k)), true };
 }
 
-static void soft_s16(void* restrict dst, const void* restrict src, uint32_t n, float g, float vol) {
+static void soft_s16(void* restrict dst, const void* restrict src, uint32_t n, float g, float vol, const struct clip* c) {
 	const int16_t* s = src;
 	int16_t* d = dst;
-	float at = (float)(soft_at * 32767.0);
-	float end = (float)(soft_end * 32767.0);
-	float bend = (float)(soft_bend / 32767.0);
+	float at = (float)(c->at * 32767.0);
+	float end = (float)(c->end * 32767.0);
+	float bend = (float)(c->bend / 32767.0);
 	uint32_t i;
 
 	for(i = 0; i < n; i++) {
@@ -44,12 +37,12 @@ static void soft_s16(void* restrict dst, const void* restrict src, uint32_t n, f
 	}
 }
 
-static void soft_s32(void* restrict dst, const void* restrict src, uint32_t n, float g, float vol) {
+static void soft_s32(void* restrict dst, const void* restrict src, uint32_t n, float g, float vol, const struct clip* c) {
 	const int32_t* s = src;
 	int32_t* d = dst;
-	double at = soft_at * 2147483647.0;
-	double end = soft_end * 2147483647.0;
-	double bend = soft_bend / 2147483647.0;
+	double at = c->at * 2147483647.0;
+	double end = c->end * 2147483647.0;
+	double bend = c->bend / 2147483647.0;
 	double k = (double)g;
 	double m = (double)vol;
 	uint32_t i;
@@ -67,12 +60,12 @@ static void soft_s32(void* restrict dst, const void* restrict src, uint32_t n, f
 	}
 }
 
-static void soft_f32(void* restrict dst, const void* restrict src, uint32_t n, float g, float vol) {
+static void soft_f32(void* restrict dst, const void* restrict src, uint32_t n, float g, float vol, const struct clip* c) {
 	const float* s = src;
 	float* d = dst;
-	float at = (float)soft_at;
-	float end = (float)soft_end;
-	float bend = (float)soft_bend;
+	float at = (float)c->at;
+	float end = (float)c->end;
+	float bend = (float)c->bend;
 	uint32_t i;
 
 	for(i = 0; i < n; i++) {
@@ -88,12 +81,12 @@ static void soft_f32(void* restrict dst, const void* restrict src, uint32_t n, f
 	}
 }
 
-static void soft_f64(void* restrict dst, const void* restrict src, uint32_t n, float g, float vol) {
+static void soft_f64(void* restrict dst, const void* restrict src, uint32_t n, float g, float vol, const struct clip* c) {
 	const double* s = src;
 	double* d = dst;
-	double at = soft_at;
-	double end = soft_end;
-	double bend = soft_bend;
+	double at = c->at;
+	double end = c->end;
+	double bend = c->bend;
 	double k = (double)g;
 	double m = (double)vol;
 	uint32_t i;
@@ -111,9 +104,8 @@ static void soft_f64(void* restrict dst, const void* restrict src, uint32_t n, f
 	}
 }
 
-// a gain of 1 or less cannot push a sample of the file past full scale, so the soft clip starts above it
-// without the soft clip a sample past full scale is cut off at it, the volume then scales the clipped sample
-static void scale_s16(void* restrict dst, const void* restrict src, uint32_t n, float g, float vol) {
+// a sample past full scale is cut off at it or bent into it, the volume then scales the clipped sample
+static void scale_s16(void* restrict dst, const void* restrict src, uint32_t n, float g, float vol, const struct clip* c) {
 	const int16_t* s = src;
 	int16_t* d = dst;
 	float k = g * vol;
@@ -121,8 +113,8 @@ static void scale_s16(void* restrict dst, const void* restrict src, uint32_t n, 
 	float lo = -32768.0f * vol;
 	uint32_t i;
 
-	if(soft && g > 1.0f) {
-		soft_s16(dst, src, n, g, vol);
+	if(c->soft) {
+		soft_s16(dst, src, n, g, vol, c);
 		return;
 	}
 
@@ -136,7 +128,7 @@ static void scale_s16(void* restrict dst, const void* restrict src, uint32_t n, 
 }
 
 // a float holds 24 bits, so 32 bit samples go through a double
-static void scale_s32(void* restrict dst, const void* restrict src, uint32_t n, float g, float vol) {
+static void scale_s32(void* restrict dst, const void* restrict src, uint32_t n, float g, float vol, const struct clip* c) {
 	const int32_t* s = src;
 	int32_t* d = dst;
 	double k = (double)g * (double)vol;
@@ -144,8 +136,8 @@ static void scale_s32(void* restrict dst, const void* restrict src, uint32_t n, 
 	double lo = -2147483648.0 * (double)vol;
 	uint32_t i;
 
-	if(soft && g > 1.0f) {
-		soft_s32(dst, src, n, g, vol);
+	if(c->soft) {
+		soft_s32(dst, src, n, g, vol, c);
 		return;
 	}
 
@@ -158,14 +150,14 @@ static void scale_s32(void* restrict dst, const void* restrict src, uint32_t n, 
 	}
 }
 
-static void scale_f32(void* restrict dst, const void* restrict src, uint32_t n, float g, float vol) {
+static void scale_f32(void* restrict dst, const void* restrict src, uint32_t n, float g, float vol, const struct clip* c) {
 	const float* s = src;
 	float* d = dst;
 	float k = g * vol;
 	uint32_t i;
 
-	if(soft && g > 1.0f) {
-		soft_f32(dst, src, n, g, vol);
+	if(c->soft) {
+		soft_f32(dst, src, n, g, vol, c);
 		return;
 	}
 
@@ -177,15 +169,15 @@ static void scale_f32(void* restrict dst, const void* restrict src, uint32_t n, 
 	}
 }
 
-static void scale_f64(void* restrict dst, const void* restrict src, uint32_t n, float g, float vol) {
+static void scale_f64(void* restrict dst, const void* restrict src, uint32_t n, float g, float vol, const struct clip* c) {
 	const double* s = src;
 	double* d = dst;
 	double k = (double)g * (double)vol;
 	double m = (double)vol;
 	uint32_t i;
 
-	if(soft && g > 1.0f) {
-		soft_f64(dst, src, n, g, vol);
+	if(c->soft) {
+		soft_f64(dst, src, n, g, vol, c);
 		return;
 	}
 
@@ -197,14 +189,13 @@ static void scale_f64(void* restrict dst, const void* restrict src, uint32_t n, 
 	}
 }
 
-// the clip of the reverb path, in place on floats with full scale at 1
-static void clip(float* x, uint32_t n, float g) {
-	float at = (float)soft_at;
-	float end = (float)soft_end;
-	float bend = (float)soft_bend;
+void clip_floats(float* x, uint32_t n, const struct clip* c) {
+	float at = (float)c->at;
+	float end = (float)c->end;
+	float bend = (float)c->bend;
 	uint32_t i;
 
-	if(!soft || g <= 1.0f) {
+	if(!c->soft) {
 		for(i = 0; i < n; i++) {
 			float v = x[i] > 1.0f ? 1.0f : x[i];
 
@@ -234,8 +225,6 @@ static void load_s16(float* restrict d, const void* restrict src, uint32_t n, fl
 	for(i = 0; i < n; i++) {
 		d[i] = (float)s[i] * k;
 	}
-
-	clip(d, n, g);
 }
 
 static void load_s32(float* restrict d, const void* restrict src, uint32_t n, float g) {
@@ -246,8 +235,6 @@ static void load_s32(float* restrict d, const void* restrict src, uint32_t n, fl
 	for(i = 0; i < n; i++) {
 		d[i] = (float)s[i] * k;
 	}
-
-	clip(d, n, g);
 }
 
 static void load_f32(float* restrict d, const void* restrict src, uint32_t n, float g) {
@@ -257,8 +244,6 @@ static void load_f32(float* restrict d, const void* restrict src, uint32_t n, fl
 	for(i = 0; i < n; i++) {
 		d[i] = s[i] * g;
 	}
-
-	clip(d, n, g);
 }
 
 static void load_f64(float* restrict d, const void* restrict src, uint32_t n, float g) {
@@ -269,8 +254,6 @@ static void load_f64(float* restrict d, const void* restrict src, uint32_t n, fl
 	for(i = 0; i < n; i++) {
 		d[i] = (float)(s[i] * k);
 	}
-
-	clip(d, n, g);
 }
 
 static void store_s16(void* restrict dst, const float* restrict s, uint32_t n, float vol) {

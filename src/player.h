@@ -2,12 +2,17 @@
 
 #include "library.h"
 
-// the gain is in dB, the speed in millionths of the speed of the recording, the volume and the reverb in percent
-// the pitch of a speed is in tenths of a semitone from the pitch of the recording
+// the gain and the bass are in dB, the speed in millionths of the speed of the recording, the pitch of a speed
+// in tenths of a semitone from the pitch of the recording, the clip in hundredths of full scale, the others in percent
 #define GAIN_MIN    (-40)
 #define GAIN_MAX    24
 #define VOLUME_MAX  100
 #define REVERB_MAX  100
+#define BASS_MAX    24
+#define CLIP_HARD   100
+#define WIDTH_UNITY 100
+#define WIDTH_MAX   200
+#define CRUSH_MAX   12
 #define SPEED_MIN   500000
 #define SPEED_MAX   2000000
 #define SPEED_UNITY 1000000
@@ -26,6 +31,19 @@ enum play_repeat {
 	REPEAT_TRACK,
 };
 
+// every control but the rate, the clip is the knee of the soft clip and CLIP_HARD a hard clip
+// the crush goes from off at 0 to CRUSH_MAX, and level n of it leaves CRUSH_MAX + 1 - n bits
+enum level {
+	LEVEL_GAIN,
+	LEVEL_VOLUME,
+	LEVEL_REVERB,
+	LEVEL_BASS,
+	LEVEL_CLIP,
+	LEVEL_WIDTH,
+	LEVEL_CRUSH,
+	LEVELS,
+};
+
 // id tells two entries of the same track apart and stays with the entry when it moves
 struct play_entry {
 	const struct track* track;
@@ -42,10 +60,8 @@ struct play_status {
 	uint32_t                 position;
 	enum play_state          state;
 	enum play_repeat         repeat;
-	int                      gain;
 	int                      speed;
-	int                      volume;
-	int                      reverb;
+	int                      level[LEVELS];
 };
 
 // notify is an eventfd, written whenever the status changes other than by time passing
@@ -75,15 +91,12 @@ void player_seek_to(uint32_t ms);
 // next goes from the last track to the first while the queue repeats
 void player_repeat(void);
 void player_set_repeat(enum play_repeat repeat);
-// the audio is scaled by the gain and clipped at full scale, 0 dB leaves it as it is
-void player_gain_by(int db);
-void player_gain_to(int db);
-// the volume scales the audio on a cubic curve after the gain and the reverb, it never clips
-// the reverb is the share of reverb in the front pair, a step of either ends on a multiple of 5%
-void player_volume_step(int dir);
-void player_volume_to(int volume);
-void player_reverb_step(int dir);
-void player_reverb_to(int reverb);
+// the audio goes through the gain, the bass, the width, the clip, the crush, the reverb, then the volume
+// a step ends on the next multiple of the step of the level, 1 dB, 5%, 0.05 of the clip, 10% of the width or 1 bit
+void player_level_step(enum level l, int dir);
+void player_level_to(enum level l, int v);
+// the value of the level that leaves the audio as it is
+int player_level_neutral(enum level l);
 // the speed moves the pitch with it, what plays goes on from where it is after a short break
 // position and duration stay in the time of the recording
 void player_speed_to(int speed);

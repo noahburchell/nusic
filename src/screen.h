@@ -15,16 +15,23 @@ enum {
 	ROW_SPACE,
 };
 
-// the controls of the play bar, gain over volume in the left column, rate over reverb in the right
+// the controls of the play bar in the order they sit, by page, then column, then row
+// the playback page has gain over volume left and rate over reverb right, the effects page bass over clip and width over crush
 enum control {
 	CTL_NONE,
 	CTL_GAIN,
 	CTL_VOLUME,
 	CTL_SPEED,
 	CTL_REVERB,
+	CTL_BASS,
+	CTL_CLIP,
+	CTL_WIDTH,
+	CTL_CRUSH,
 };
 
-#define CTL_COLS 2
+#define CTL_ROWS  2
+#define CTL_COLS  2
+#define CTL_PAGES 2
 
 // the columns of a value, the rate takes one more for +0.8 st
 #define VALUE_W 6
@@ -69,7 +76,7 @@ struct list {
 // otherwise only tab shows, x and w give every pane its columns either way
 // the hit boxes of the titles and of the bar are set when they are drawn
 // ctl_x is where a column of controls starts, 0 when the controls do not show, ctl_end the column after its last hit box
-// lower_x and raise_x are the arrows either side of a value, 0 without them
+// lower_x and raise_x are the arrows either side of a value, 0 without them, the title of a page of controls ends before tab_end
 struct screen {
 	const struct library* lib;
 	const struct glyphs*  g;
@@ -103,6 +110,9 @@ struct screen {
 	int                   value_x[CTL_COLS];
 	int                   lower_x[CTL_COLS];
 	int                   raise_x[CTL_COLS];
+	int                   tab_x[CTL_PAGES];
+	int                   tab_end[CTL_PAGES];
+	int                   ctl_page;
 	uint32_t              bar_ms;
 	enum pane             focus;
 	enum pane             tab;

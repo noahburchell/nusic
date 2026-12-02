@@ -17,8 +17,6 @@
 #define RESTART_MS 3000
 // 0.05x in the hundredths of speed_ratio
 #define RATIO_STEP 5
-// the step of the volume and the reverb in percent
-#define LEVEL_STEP 5
 
 // DECODING fills the stream, SWITCHING waits for it to play out before a track of
 // another format, ENDING waits for it to play out after the last track
@@ -39,7 +37,7 @@ struct mark {
 	uint32_t            index;
 };
 
-// lock guards queue to reverb, the fields after reverb belong to the player thread
+// lock guards queue to level, the fields after level belong to the player thread
 // a command stays pending until the player thread has replaced the marks for it
 // version changes with the queue and with the repeat mode, ending is set once the stream
 // holds the last audio of the queue
@@ -68,10 +66,8 @@ static struct {
 	uint32_t            n_marks;
 	uint64_t            flushed;
 	uint32_t            rate;
-	int                 gain;
 	int                 speed;
-	int                 volume;
-	int                 reverb;
+	int                 level[LEVELS];
 	struct decoder      dec;
 	const struct track* track;
 	enum phase          phase;
@@ -80,7 +76,12 @@ static struct {
 	uint32_t            id;
 	int                 stream_speed;
 	bool                open;
-} p = { .lock = PTHREAD_MUTEX_INITIALIZER, .next_id = 1, .speed = SPEED_UNITY, .volume = VOLUME_MAX };
+} p = {
+	.lock = PTHREAD_MUTEX_INITIALIZER,
+	.next_id = 1,
+	.speed = SPEED_UNITY,
+	.level = { [LEVEL_VOLUME] = VOLUME_MAX, [LEVEL_CLIP] = CLIP_HARD, [LEVEL_WIDTH] = WIDTH_UNITY },
+};
 
 static void wake(void) {
 	sem_post(&p.wake);
@@ -133,7 +134,8 @@ static void status_locked(struct play_status* s) {
 	uint64_t ms;
 	uint32_t i;
 
-	*s = (struct play_status){ .queue = p.queue, .count = p.count, .state = PLAY_STOPPED, .repeat = p.repeat, .gain = p.gain, .speed = p.speed, .volume = p.volume, .reverb = p.reverb };
+	*s = (struct play_status){ .queue = p.queue, .count = p.count, .state = PLAY_STOPPED, .repeat = p.repeat, .speed = p.speed };
+	memcpy(s->level, p.level, sizeof(s->level));
 	if(p.pending) {
 		i = p.cmd_index == STOP ? p.count : find(p.cmd_id, p.cmd_index);
 		if(i == p.count) {
@@ -825,76 +827,83 @@ static int limit(int v, int lo, int hi) {
 	return v > hi ? hi : v;
 }
 
-// lock is held
-static void gain_locked(int db) {
-	p.gain = limit(db, GAIN_MIN, GAIN_MAX);
-	out_gain(powf(10.0f, (float)p.gain / 20.0f));
-}
+// the range of a level, the step of its arrows and the value that leaves the audio as it is
+struct range {
+	int lo;
+	int hi;
+	int step;
+	int neutral;
+};
 
-void player_gain_by(int db) {
-	pthread_mutex_lock(&p.lock);
-	gain_locked(p.gain + db);
-	pthread_mutex_unlock(&p.lock);
-	notify();
-}
+static const struct range ranges[LEVELS] = {
+	[LEVEL_GAIN] = { GAIN_MIN, GAIN_MAX, 1, 0 },
+	[LEVEL_VOLUME] = { 0, VOLUME_MAX, 5, VOLUME_MAX },
+	[LEVEL_REVERB] = { 0, REVERB_MAX, 5, 0 },
+	[LEVEL_BASS] = { 0, BASS_MAX, 1, 0 },
+	[LEVEL_CLIP] = { 0, CLIP_HARD, 5, CLIP_HARD },
+	[LEVEL_WIDTH] = { 0, WIDTH_MAX, 10, WIDTH_UNITY },
+	[LEVEL_CRUSH] = { 0, CRUSH_MAX, 1, 0 },
+};
 
-void player_gain_to(int db) {
-	pthread_mutex_lock(&p.lock);
-	gain_locked(db);
-	pthread_mutex_unlock(&p.lock);
-	notify();
-}
-
-// the first multiple of LEVEL_STEP past v in the direction of dir
-static int level_step(int v, int dir) {
-	if(dir > 0) {
-		return v / LEVEL_STEP * LEVEL_STEP + LEVEL_STEP;
-	}
-
-	return (v + LEVEL_STEP - 1) / LEVEL_STEP * LEVEL_STEP - LEVEL_STEP;
-}
-
-// lock is held
-static void volume_locked(int v) {
+// lock is held, the volume follows a cubic curve
+static void level_locked(enum level l, int v) {
 	float a;
 
-	p.volume = limit(v, 0, VOLUME_MAX);
-	a = (float)p.volume / VOLUME_MAX;
-	out_volume(a * a * a);
+	v = limit(v, ranges[l].lo, ranges[l].hi);
+	p.level[l] = v;
+	switch(l) {
+		case LEVEL_GAIN:
+			out_level(OUT_GAIN, powf(10.0f, (float)v / 20.0f));
+			break;
+		case LEVEL_VOLUME:
+			a = (float)v / VOLUME_MAX;
+			out_level(OUT_VOLUME, a * a * a);
+			break;
+		case LEVEL_REVERB:
+			out_level(OUT_MIX, (float)v / REVERB_MAX);
+			break;
+		case LEVEL_BASS:
+			out_level(OUT_BASS, (float)v);
+			break;
+		case LEVEL_CLIP:
+			out_level(OUT_KNEE, (float)v / CLIP_HARD);
+			break;
+		case LEVEL_WIDTH:
+			out_level(OUT_WIDTH, (float)v / WIDTH_UNITY);
+			break;
+		case LEVEL_CRUSH:
+			out_crush(v ? (uint32_t)(CRUSH_MAX + 1 - v) : 0);
+			break;
+		case LEVELS:
+			break;
+	}
 }
 
-void player_volume_step(int dir) {
+// the first multiple of step past v in the direction of dir
+static int level_step(int v, int dir, int step) {
+	if(dir > 0) {
+		return v / step * step + step;
+	}
+
+	return (v + step - 1) / step * step - step;
+}
+
+void player_level_step(enum level l, int dir) {
 	pthread_mutex_lock(&p.lock);
-	volume_locked(level_step(p.volume, dir));
+	level_locked(l, level_step(p.level[l], dir, ranges[l].step));
 	pthread_mutex_unlock(&p.lock);
 	notify();
 }
 
-void player_volume_to(int volume) {
+void player_level_to(enum level l, int v) {
 	pthread_mutex_lock(&p.lock);
-	volume_locked(volume);
+	level_locked(l, v);
 	pthread_mutex_unlock(&p.lock);
 	notify();
 }
 
-// lock is held
-static void reverb_locked(int v) {
-	p.reverb = limit(v, 0, REVERB_MAX);
-	out_reverb((float)p.reverb / REVERB_MAX);
-}
-
-void player_reverb_step(int dir) {
-	pthread_mutex_lock(&p.lock);
-	reverb_locked(level_step(p.reverb, dir));
-	pthread_mutex_unlock(&p.lock);
-	notify();
-}
-
-void player_reverb_to(int reverb) {
-	pthread_mutex_lock(&p.lock);
-	reverb_locked(reverb);
-	pthread_mutex_unlock(&p.lock);
-	notify();
+int player_level_neutral(enum level l) {
+	return ranges[l].neutral;
 }
 
 // lock is held, the stream has its speed from the time it opens

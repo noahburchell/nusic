@@ -1,6 +1,5 @@
 #include "conf.h"
 #include "db.h"
-#include "gain.h"
 #include "library.h"
 #include "player.h"
 #include "reverb.h"
@@ -54,6 +53,13 @@ static void usage(void) {
 	       "  \\               switch the rate between steps of 0.05x and steps of 1 semitone\n"
 	       "  0, )            set the gain to 0 dB, the volume to 100%%\n"
 	       "  1, !            set the rate to 1.00x, the reverb to 0%%\n"
+	       "  M--, M-=        lower, raise the bass by 1 dB\n"
+	       "  M-_, M-+        lower, raise the clip by 0.05, a lower clip bends more of the audio\n"
+	       "  M-[, M-]        lower, raise the width by 10%%\n"
+	       "  M-{, M-}        lower, raise the crush by one step, a step is 1 bit of depth\n"
+	       "  M-0, M-)        set the bass to 0 dB, the clip to hard\n"
+	       "  M-1, M-!        set the width to 100%%, the crush to off\n"
+	       "  s               switch the controls between the playback page and the effects page\n"
 	       "  C-l             redraw the screen\n"
 	       "  q, C-c          quit\n"
 	       "\n"
@@ -69,27 +75,35 @@ static void usage(void) {
 	       "  wheel           scroll the list under the pointer\n"
 	       "  progress bar    click to seek\n"
 	       "  controls        click the arrow either side of the value or use the wheel to move it by one step,\n"
-	       "                  right click to set it to 0 dB, 100%%, 1.00x or 0%%\n"
+	       "                  right click to set it to the value that leaves the audio as it is\n"
 	       "  rate value      click to switch between steps of 0.05x and steps of 1 semitone\n"
+	       "  page titles     click playback or effects in the line above the controls to switch the page\n"
 	       "\n"
 	       "the gain goes from -40 dB to 24 dB, the rate from 0.50x to 2.00x, which is -12 st to 12 st\n"
 	       "a step of the rate ends on a multiple of 0.05x or on a whole semitone\n"
 	       "the volume and the reverb go from 0%% to 100%% in steps of 5%%, a volume of 50%% is about -18 dB\n"
-	       "the audio goes through the gain, then the reverb, then the volume, the volume never clips\n"
 	       "the reverb is the share of reverb in the front left and right channels, 100%% leaves no dry sound\n"
-	       "\n"
-	       "the panes are the album artists, the albums of the selected artist and the queue\n"
+	       "the bass raises the audio below 100 Hz by 0 dB to 24 dB\n"
+	       "the clip is the share of full scale where the soft clip starts to bend, 0.00 to 0.95, or hard\n"
+	       "the width goes from 0%%, which is mono, to 200%% and acts on the front left and right channels\n"
+	       "the crush takes the bit depth down from off through 12 bit to 1 bit\n"
+	       "the audio goes through the gain, the bass, the width, the clip, the crush, the reverb, then the volume\n"
+	       "the volume never clips\n"
+	       "\n");
+	printf("the panes are the album artists, the albums of the selected artist and the queue\n"
 	       "a terminal under 120 columns shows the albums and the queue one at a time\n"
 	       "\n"
 	       "config keys:\n"
-	       "  soft-clip             true or false, above 0 dB bend the loudest parts into full scale, not a hard clip\n"
-	       "  soft-clip-knee        0 to 1, the share of full scale where the soft clip starts to bend, 1 is a hard clip\n"
 	       "  gain-default          -40 to 24, the gain at startup in dB\n"
 	       "  volume-default        0 to 100, the volume at startup in percent\n"
 	       "  rate-default          0.50x to 2.00x or -12st to 12st, the rate at startup\n"
 	       "  rate-default-unit     x or st, the steps of the rate at startup, 0.05x or 1 semitone\n"
 	       "  reverb-default        0 to 100, the reverb at startup in percent\n"
 	       "  reverb-model          freeverb, plate or hall, the reverb that the reverb control mixes in\n"
+	       "  bass-default          0 to 24, the bass at startup in dB\n"
+	       "  clip-default          0 to 1, the clip at startup, 1 is a hard clip\n"
+	       "  width-default         0 to 200, the width at startup in percent\n"
+	       "  crush-default         off or 1 to 12, the bit depth of the crush at startup\n"
 	       "  always-tabbed         true or false, show the albums and the queue one at a time at every width\n"
 	       "  sort-ignore-articles  true or false, sort the album artists and the albums past a leading a, an or the\n"
 	       "\n"
@@ -165,6 +179,7 @@ int main(int argc, char** argv) {
 	bool options = true;
 	bool tty = isatty(2);
 	int n = 0;
+	enum level l;
 	int notify;
 	int k;
 
@@ -202,7 +217,6 @@ int main(int argc, char** argv) {
 		return 1;
 	}
 
-	gain_soft(conf.soft_clip, conf.knee);
 	if(build) {
 		return build_db(paths, n, tty);
 	}
@@ -248,10 +262,11 @@ int main(int argc, char** argv) {
 		return 1;
 	}
 
-	player_gain_to(conf.gain);
-	player_volume_to(conf.volume);
+	for(l = LEVEL_GAIN; l < LEVELS; l++) {
+		player_level_to(l, conf.level[l]);
+	}
+
 	player_speed_to(conf.speed);
-	player_reverb_to(conf.reverb);
 	ui_run(&lib, notify);
 	player_fini();
 	reverb_fini();

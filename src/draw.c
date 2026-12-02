@@ -263,18 +263,68 @@ static void draw_control(int y, int col, const char* label, const char* value, b
 	attrset(A_NORMAL);
 }
 
-static void draw_controls(int y) {
-	const struct play_status* s = &ui.s;
+static bool changed(enum level l) {
+	return ui.s.level[l] != player_level_neutral(l);
+}
+
+static void draw_playback(int y) {
+	const int* v = ui.s.level;
 	char buf[16];
 
-	snprintf(buf, sizeof(buf), s->gain ? "%+d dB" : "%d dB", s->gain);
-	draw_control(y, 0, "gain", buf, s->gain != 0);
-	snprintf(buf, sizeof(buf), "%d%%", s->volume);
-	draw_control(y + 1, 0, "volume", buf, s->volume != VOLUME_MAX);
-	speed_text(buf, sizeof(buf), s->speed);
-	draw_control(y, 1, "rate", buf, s->speed != SPEED_UNITY);
-	snprintf(buf, sizeof(buf), "%d%%", s->reverb);
-	draw_control(y + 1, 1, "reverb", buf, s->reverb != 0);
+	snprintf(buf, sizeof(buf), v[LEVEL_GAIN] ? "%+d dB" : "%d dB", v[LEVEL_GAIN]);
+	draw_control(y, 0, "gain", buf, changed(LEVEL_GAIN));
+	snprintf(buf, sizeof(buf), "%d%%", v[LEVEL_VOLUME]);
+	draw_control(y + 1, 0, "volume", buf, changed(LEVEL_VOLUME));
+	speed_text(buf, sizeof(buf), ui.s.speed);
+	draw_control(y, 1, "rate", buf, ui.s.speed != SPEED_UNITY);
+	snprintf(buf, sizeof(buf), "%d%%", v[LEVEL_REVERB]);
+	draw_control(y + 1, 1, "reverb", buf, changed(LEVEL_REVERB));
+}
+
+static void draw_effects(int y) {
+	const int* v = ui.s.level;
+	char buf[16];
+
+	snprintf(buf, sizeof(buf), v[LEVEL_BASS] ? "%+d dB" : "%d dB", v[LEVEL_BASS]);
+	draw_control(y, 0, "bass", buf, changed(LEVEL_BASS));
+	snprintf(buf, sizeof(buf), "0.%02d", v[LEVEL_CLIP]);
+	draw_control(y + 1, 0, "clip", v[LEVEL_CLIP] == CLIP_HARD ? "hard" : buf, changed(LEVEL_CLIP));
+	snprintf(buf, sizeof(buf), "%d%%", v[LEVEL_WIDTH]);
+	draw_control(y, 1, "width", buf, changed(LEVEL_WIDTH));
+	snprintf(buf, sizeof(buf), "%d bit", CRUSH_MAX + 1 - v[LEVEL_CRUSH]);
+	draw_control(y + 1, 1, "crush", v[LEVEL_CRUSH] ? buf : "off", changed(LEVEL_CRUSH));
+}
+
+// the titles of the pages of controls end two columns before the right corner of the line above the bar
+// the page that does not show is dim, like the tab of a pane
+static void draw_tabs(void) {
+	static const char* const titles[CTL_PAGES] = { "playback", "effects" };
+	int x = ui.w - 2 - CTL_PAGES;
+	int p;
+
+	for(p = 0; p < CTL_PAGES; p++) {
+		x -= (int)strlen(titles[p]) + 2;
+	}
+
+	for(p = 0; p < CTL_PAGES; p++) {
+		attrset(p == ui.ctl_page ? A_NORMAL : A_DIM);
+		mvprintw(ui.h - 4, x, " %s ", titles[p]);
+		ui.tab_x[p] = x;
+		ui.tab_end[p] = x + (int)strlen(titles[p]) + 2;
+		x = ui.tab_end[p] + 1;
+	}
+
+	attrset(A_NORMAL);
+}
+
+static void draw_controls(int y) {
+	if(ui.ctl_page) {
+		draw_effects(y);
+	} else {
+		draw_playback(y);
+	}
+
+	draw_tabs();
 }
 
 // the title and the controls take blocks of the same width, so the middle sits on the centre column
@@ -303,8 +353,8 @@ void draw_bar(void) {
 	attrset(A_NORMAL);
 	mvhline(y, 1, ' ', ui.w - 2);
 	mvhline(y + 1, 1, ' ', ui.w - 2);
-	ui.ctl_x[0] = 0;
-	ui.ctl_x[1] = 0;
+	memset(ui.ctl_x, 0, sizeof(ui.ctl_x));
+	memset(ui.tab_end, 0, sizeof(ui.tab_end));
 	if(f != FIT_NONE) {
 		place_controls(f);
 		draw_controls(y);

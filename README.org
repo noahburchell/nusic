@@ -47,17 +47,40 @@ this time, the n was not just my initial but also ncurses
 | {     | lower the reverb by 5%                                                    |
 | }     | raise the reverb by 5%                                                    |
 | !     | set the reverb to 0%                                                      |
+| s     | switch the controls between the playback page and the effects page        |
+
+*** effects
+with meta, the keys of the playback controls work the effect in the same place
+
+| M-- | lower the bass by 1 dB                           |
+| M-= | raise the bass by 1 dB                           |
+| M-0 | set the bass to 0 dB                             |
+| M-_ | lower the clip by 0.05, the soft clip bends more |
+| M-+ | raise the clip by 0.05, up to a hard clip        |
+| M-) | set the clip to hard                             |
+| M-[ | lower the width by 10%                           |
+| M-] | raise the width by 10%                           |
+| M-1 | set the width to 100%                            |
+| M-{ | lower the crush, 1 bit of depth more             |
+| M-} | raise the crush, 1 bit of depth less             |
+| M-! | set the crush to off                             |
 
 *** controls
 
-| gain   | -40 dB to 24 dB in steps of 1 dB, above 0 dB it clips                    |
-| volume | 0% to 100% in steps of 5%, a cubic curve, 50% is about -18 dB            |
-| rate   | 0.50x to 2.00x, which is -12 st to 12 st, speed and pitch together       |
-| reverb | 0% to 100% in steps of 5%, the share of reverb, 100% leaves no dry sound |
+the line above the controls holds the titles of their two pages, playback and effects
 
-goes through: gain -> reverb -> volume
+| gain   | -40 dB to 24 dB in steps of 1 dB, above 0 dB it clips                           |
+| volume | 0% to 100% in steps of 5%, a cubic curve, 50% is about -18 dB                   |
+| rate   | 0.50x to 2.00x, which is -12 st to 12 st, speed and pitch together              |
+| reverb | 0% to 100% in steps of 5%, the share of reverb, 100% leaves no dry sound        |
+| bass   | 0 dB to 24 dB in steps of 1 dB, a low shelf, half its boost at 100 Hz           |
+| clip   | 0.00 to 0.95 of full scale in steps of 0.05, where the soft clip bends, or hard |
+| width  | 0% to 200% in steps of 10%, 0% is mono, 100% as recorded                        |
+| crush  | off, then 12 bit down to 1 bit                                                  |
 
-reverb works on the front left and right channels
+goes through: gain -> bass -> width -> clip -> crush -> reverb -> volume
+
+reverb and width work on the front left and right channels
 
 *** other
 | C-l    | redraw the screen |
@@ -73,24 +96,27 @@ reverb works on the front left and right channels
 | click on the progress bar      | seek to that place                                      |
 | click on an arrow of a control | move the value one step                                 |
 | wheel on a control             | move the value one step                                 |
-| right click on a control       | set it to 0 dB, 100%, 1.00x or 0%                       |
+| right click on a control       | set it to the value that leaves the audio as it is      |
 | click on the rate value        | the same as \                                           |
+| click on playback or effects   | show that page of controls                              |
 
 ** config
 =$XDG_CONFIG_HOME/nusic/config=, XDG_CONFIG_HOME defaults to =~/.config=
 
 =KEY=VALUE=, # is a comment
 
-| soft-clip            | false    | true or false, above 0 dB bend the loudest parts into full scale, not a hard clip    |
-| soft-clip-knee       | 0.8      | 0 to 1, the share of full scale where the soft clip starts to bend, 1 is a hard clip |
-| gain-default         | 0        | -40 to 24, the gain at startup in dB                                                 |
-| volume-default       | 100      | 0 to 100, the volume at startup in percent                                           |
-| rate-default         | 0st      | 0.50x to 2.00x or -12st to 12st, the rate at startup                                 |
-| rate-default-unit    | st       | x or st, the steps of the rate at startup, 0.05x or 1 semitone                       |
-| reverb-default       | 0        | 0 to 100, the reverb at startup in percent                                           |
-| reverb-model         | freeverb | freeverb, plate or hall, the reverb that the reverb control mixes in                 |
-| always-tabbed        | false    | true or false, show the albums and the queue one at a time at every width            |
-| sort-ignore-articles | false    | true or false, sort the album artists and the albums past a leading a, an or the     |
+| gain-default         | 0        | -40 to 24, the gain at startup in dB                                             |
+| volume-default       | 100      | 0 to 100, the volume at startup in percent                                       |
+| rate-default         | 0st      | 0.50x to 2.00x or -12st to 12st, the rate at startup                             |
+| rate-default-unit    | st       | x or st, the steps of the rate at startup, 0.05x or 1 semitone                   |
+| reverb-default       | 0        | 0 to 100, the reverb at startup in percent                                       |
+| reverb-model         | freeverb | freeverb, plate or hall, the reverb that the reverb control mixes in             |
+| bass-default         | 0        | 0 to 24, the bass at startup in dB                                               |
+| clip-default         | 1        | 0 to 1, the clip at startup, 1 is a hard clip                                    |
+| width-default        | 100      | 0 to 200, the width at startup in percent                                        |
+| crush-default        | off      | off or 1 to 12, the bit depth of the crush at startup                            |
+| always-tabbed        | false    | true or false, show the albums and the queue one at a time at every width        |
+| sort-ignore-articles | false    | true or false, sort the album artists and the albums past a leading a, an or the |
 
 ** contact
 [[mailto:nusic@nburch.org][nusic@nburch.org]]

@@ -299,7 +299,7 @@ static bool property(DBusMessageIter* it, const char* iface, const char* name) {
 		value = (double)SPEED_MAX / SPEED_UNITY;
 		variant(it, DBUS_TYPE_DOUBLE, "d", &value);
 	} else if(!strcmp(name, "Volume")) {
-		value = (double)m.s.volume / VOLUME_MAX;
+		value = (double)m.s.level[LEVEL_VOLUME] / VOLUME_MAX;
 		variant(it, DBUS_TYPE_DOUBLE, "d", &value);
 	} else if(!strcmp(name, "Shuffle")) {
 		variant(it, DBUS_TYPE_BOOLEAN, "b", &no);
@@ -424,7 +424,7 @@ static DBusMessage* set_volume(DBusMessage* call, DBusMessageIter* v) {
 
 	value = value < 0.0 ? 0.0 : value;
 	value = value > 1.0 ? 1.0 : value;
-	player_volume_to((int)lround(value * VOLUME_MAX));
+	player_level_to(LEVEL_VOLUME, (int)lround(value * VOLUME_MAX));
 
 	return dbus_message_new_method_return(call);
 }
@@ -703,7 +703,7 @@ void mpris_update(const struct play_status* s) {
 		names[n++] = "Rate";
 	}
 
-	if(s->volume != m.s.volume) {
+	if(s->level[LEVEL_VOLUME] != m.s.level[LEVEL_VOLUME]) {
 		names[n++] = "Volume";
 	}
 
